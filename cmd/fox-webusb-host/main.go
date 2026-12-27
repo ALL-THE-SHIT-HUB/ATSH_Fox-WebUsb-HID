@@ -37,10 +37,6 @@ func main() {
 }
 
 func runNative(dir string) error {
-	backend, err := libusb.New()
-	if err != nil {
-		return fmt.Errorf("USB backend initialization failed: %w", err)
-	}
 	var store *activity.Store
 	var disconnect func() error
 	defer func() {
@@ -51,7 +47,7 @@ func runNative(dir string) error {
 			reportConnectionError(store.Close())
 		}
 	}()
-	return host.Serve(os.Stdin, os.Stdout, backend, hid.New(), func() { fail("HID driver timeout") }, func(version string) {
+	return host.Serve(os.Stdin, os.Stdout, libusb.New(), hid.New(), func() { fail("HID driver timeout") }, func(version string) {
 		var err error
 		store, err = activity.Open(dir)
 		if err == nil {

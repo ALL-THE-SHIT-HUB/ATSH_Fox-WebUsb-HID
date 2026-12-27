@@ -128,6 +128,8 @@ func (h *handle) Transfer(ctx context.Context, req usb.TransferRequest) (usb.Tra
 	if rc := C.libusb_submit_transfer(transfer); rc != 0 {
 		return usb.TransferResult{}, h.translateLocked(rc)
 	}
+	h.b.startTransfer()
+	defer h.b.endTransfer()
 
 	var result completion
 	var canceled error

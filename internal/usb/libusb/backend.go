@@ -59,54 +59,85 @@ type attachment struct {
 type backend struct {
 	mu        sync.Mutex
 	ctx       *C.libusb_context
+	closed    bool
 	stopping  chan struct{}
-	stop      chan struct{}
 	done      chan struct{}
 	eventFail chan struct{}
+	eventMu   sync.Mutex
+	eventWait *sync.Cond
+	pending   int
+	eventStop bool
 	policy    usb.Policy
 	nextID    uint64
 	devices   map[*C.libusb_device]*attachment
 	handles   map[*handle]struct{}
 }
 
-// New initializes a private libusb context with no driver-detach behavior.
-func New() (usb.Backend, error) {
+// New constructs a backend; only a USB scan initializes libusb.
+func New() usb.Backend { return &backend{} }
+
+func (b *backend) activate() error {
+	if b.closed {
+		return usb.ErrIO
+	}
+	if b.ctx != nil {
+		return b.ready()
+	}
 	policy, err := usb.DefaultPolicy()
 	if err != nil {
-		return nil, err
+		return usb.ErrIO
 	}
-	b := &backend{
-		policy:    policy,
-		stopping:  make(chan struct{}),
-		stop:      make(chan struct{}),
-		done:      make(chan struct{}),
-		eventFail: make(chan struct{}),
-		devices:   make(map[*C.libusb_device]*attachment),
-		handles:   make(map[*handle]struct{}),
+	var ctx *C.libusb_context
+	if rc := C.fox_init(&ctx); rc != 0 {
+		return usbError(rc)
 	}
-	if rc := C.fox_init(&b.ctx); rc != 0 {
-		return nil, usbError(rc)
+	b.ctx, b.policy = ctx, policy
+	b.stopping = make(chan struct{})
+	b.eventFail = make(chan struct{})
+	b.handles = make(map[*handle]struct{})
+	b.devices = make(map[*C.libusb_device]*attachment)
+	return nil
+}
+
+func (b *backend) startTransfer() {
+	b.eventMu.Lock()
+	if b.eventWait == nil {
+		b.eventWait = sync.NewCond(&b.eventMu)
+		b.done = make(chan struct{})
+		go b.events()
 	}
-	go b.events()
-	return b, nil
+	b.pending++
+	if b.pending == 1 {
+		b.eventWait.Signal()
+	}
+	b.eventMu.Unlock()
+}
+
+func (b *backend) endTransfer() {
+	b.eventMu.Lock()
+	b.pending--
+	b.eventMu.Unlock()
 }
 
 func (b *backend) events() {
 	defer close(b.done)
 	failed := false
 	for {
-		select {
-		case <-b.stop:
+		b.eventMu.Lock()
+		for b.pending == 0 && !b.eventStop {
+			b.eventWait.Wait()
+		}
+		stop := b.eventStop
+		b.eventMu.Unlock()
+		if stop {
 			return
-		default:
 		}
 		if rc := C.fox_events(b.ctx); rc < 0 && rc != C.LIBUSB_ERROR_INTERRUPTED {
 			if !failed {
 				failed = true
 				close(b.eventFail)
 			}
-			// An event error is fatal to subsequent work, but pending native
-			// cancellations still need the event loop to reap completions.
+			// A failed pump must still reap pending native cancellations.
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
@@ -115,7 +146,7 @@ func (b *backend) events() {
 func (b *backend) Scan() ([]usb.Device, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if err := b.ready(); err != nil {
+	if err := b.activate(); err != nil {
 		return nil, err
 	}
 	var list **C.libusb_device
@@ -222,6 +253,12 @@ func decimalSize(value uint8) int {
 func (b *backend) Open(id string) (usb.Handle, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.closed {
+		return nil, usb.ErrIO
+	}
+	if b.ctx == nil {
+		return nil, usb.ErrNotFound
+	}
 	if err := b.ready(); err != nil {
 		return nil, err
 	}
@@ -248,9 +285,6 @@ func (b *backend) Open(id string) (usb.Handle, error) {
 }
 
 func (b *backend) ready() error {
-	if b.ctx == nil {
-		return usb.ErrIO
-	}
 	select {
 	case <-b.eventFail:
 		return usb.ErrIO
@@ -262,6 +296,10 @@ func (b *backend) ready() error {
 func (b *backend) Close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.closed {
+		return nil
+	}
+	b.closed = true
 	if b.ctx == nil {
 		return nil
 	}
@@ -277,9 +315,15 @@ func (b *backend) Close() error {
 		C.libusb_unref_device(dev)
 	}
 	clear(b.devices)
-	close(b.stop)
-	C.libusb_interrupt_event_handler(b.ctx)
-	<-b.done
+	// Closing all handles has joined their transfers before stopping the pump.
+	if b.done != nil {
+		b.eventMu.Lock()
+		b.eventStop = true
+		b.eventWait.Signal()
+		b.eventMu.Unlock()
+		C.libusb_interrupt_event_handler(b.ctx)
+		<-b.done
+	}
 	C.libusb_exit(b.ctx)
 	b.ctx = nil
 	return nil
