@@ -249,10 +249,7 @@ func (d *dashboard) view(c *ui.Context) {
 		t := c.Theme()
 		ui.Column(c).Fill().Background(theme.Colors.Surface).Children(func() {
 			d.caption(c)
-			md3e.TopAppBar(c.Key("appbar"), "Firefox 设备桥接", md3e.TopAppBarOptions{
-				Subtitle: "WEBUSB / WEBHID   ·   本机宿主管理",
-			}).FillWidth().Shrink(0)
-			ui.Column(c).Grow(1).MinHeight(0).FillWidth().Padding(0, t.Space(4), t.Space(3), t.Space(4)).Gap(t.Space(3)).Children(func() {
+			ui.Column(c).Grow(1).MinHeight(0).FillWidth().Padding(t.Space(3), t.Space(4)).Gap(t.Space(3)).Children(func() {
 				ui.Row(c).FillWidth().Shrink(0).AlignItems(ui.Stretch).Gap(t.Space(3)).Children(func() {
 					d.connection(c)
 					d.updateCard(c)
@@ -281,7 +278,7 @@ func (d *dashboard) caption(c *ui.Context) {
 	// cover their pointer targets. TitleBarHidden retains all native resize edges.
 	ui.Row(c).FillWidth().Shrink(0).Background(colors.SurfaceContainerLow).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Grow(1).Height(t.Space(11)).PaddingX(t.Space(4)).AlignItems(ui.Center).DragWindow().Children(func() {
-			md3e.Text(c, "Fox WebUSB", tokens.LabelLarge, true)
+			md3e.Text(c, appName, tokens.LabelLarge, true)
 		})
 		opts := md3e.IconButtonOptions{Size: tokens.SizeXS, Width: md3e.IconButtonWidthWide}
 		md3e.IconButton(c.Key("minimize"), "最小化", symbols.Minimize.Draw, opts).Tooltip("最小化").OnClick(func() {
