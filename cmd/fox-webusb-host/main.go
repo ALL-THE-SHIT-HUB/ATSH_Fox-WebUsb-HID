@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/activity"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/desktop"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/hid"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/host"
@@ -40,13 +41,30 @@ func runNative(dir string) error {
 	if err != nil {
 		return fmt.Errorf("USB backend initialization failed: %w", err)
 	}
-	journal := openJournal(dir)
-	var observer host.Observer
-	if journal != nil {
-		observer = journal
-		defer journal.close()
+	var store *activity.Store
+	var disconnect func() error
+	defer func() {
+		if disconnect != nil {
+			reportConnectionError(disconnect())
+		}
+		if store != nil {
+			reportConnectionError(store.Close())
+		}
+	}()
+	return host.Serve(os.Stdin, os.Stdout, backend, hid.New(), func() { fail("HID driver timeout") }, func(version string) {
+		var err error
+		store, err = activity.Open(dir)
+		if err == nil {
+			disconnect, err = store.StartConnection(version)
+		}
+		reportConnectionError(err)
+	})
+}
+
+func reportConnectionError(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Firefox connection status:", err)
 	}
-	return host.Serve(os.Stdin, os.Stdout, backend, hid.New(), func() { fail("HID driver timeout") }, observer)
 }
 
 func fail(kind string) {

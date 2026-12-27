@@ -18,14 +18,10 @@ type transferInResult struct {
 	Data   []byte `json:"data"`
 }
 
-func (r transferInResult) TransferOutcome() (string, int) { return r.Status, len(r.Data) }
-
 type transferOutResult struct {
 	Status       string `json:"status"`
 	BytesWritten int    `json:"bytesWritten"`
 }
-
-func (r transferOutResult) TransferOutcome() (string, int) { return r.Status, r.BytesWritten }
 
 func config(d *device, v uint8) *usb.Configuration {
 	for i := range d.info.Descriptor.Configurations {

@@ -17,53 +17,24 @@ import (
 )
 
 const (
-	databaseName   = "fox-webusb.sqlite3"
-	busyTimeout    = 500 * time.Millisecond
-	maxPageSize    = 200
-	maxLabelBytes  = 64
-	maxDetailBytes = 256
+	databaseName = "fox-webusb.sqlite3"
+	busyTimeout  = 500 * time.Millisecond
 )
 
-// Call is the metadata recorded for a completed native request.
-type Call struct {
-	ID       int64
-	Started  time.Time
-	Method   string
-	Result   string
-	Detail   string
-	Duration time.Duration
-}
-
-// Snapshot contains global counts and one page of calls, ordered by descending ID.
+// Snapshot contains the live connections and the last reported version.
 type Snapshot struct {
-	Total, Succeeded, Active int64
-	ExtensionVersions        []string
-	UnknownExtensionVersion  bool
-	LastExtensionVersion     string
-	Calls                    []Call
+	Active                  int64
+	ExtensionVersions       []string
+	UnknownExtensionVersion bool
+	LastExtensionVersion    string
 }
 
-// Store is a concurrent activity history and native connection database.
+// Store shares native connection status across processes.
 type Store struct {
 	db *sql.DB
 }
 
 const schema = `
-CREATE TABLE IF NOT EXISTS activity_state (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    cleared_at INTEGER NOT NULL,
-    total INTEGER NOT NULL,
-    succeeded INTEGER NOT NULL
-);
-INSERT OR IGNORE INTO activity_state VALUES (1, -9223372036854775808, 0, 0);
-CREATE TABLE IF NOT EXISTS calls (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    started INTEGER NOT NULL,
-    method TEXT NOT NULL,
-    result TEXT NOT NULL,
-    detail TEXT NOT NULL,
-    duration INTEGER NOT NULL
-);
 CREATE TABLE IF NOT EXISTS connections (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     pid INTEGER NOT NULL,
@@ -71,9 +42,12 @@ CREATE TABLE IF NOT EXISTS connections (
     boot TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS connections_process ON connections (pid, born, boot);
-PRAGMA user_version = 1;`
+CREATE TABLE IF NOT EXISTS extension_versions (
+    connection_id INTEGER PRIMARY KEY,
+    version TEXT NOT NULL
+);`
 
-// Open opens the activity database beside the executable (in dir).
+// Open opens the connection database beside the executable (in dir).
 func Open(dir string) (*Store, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
@@ -95,16 +69,7 @@ func Open(dir string) (*Store, error) {
 	db.SetMaxOpenConns(2)
 	if err := initialize(db); err != nil {
 		db.Close()
-		return nil, fmt.Errorf("initialize activity database: %w", err)
-	}
-	// Keep the v1 tables and user_version readable by pre-version hosts.
-	// Row zero holds the most recently reported version after its port closes.
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS extension_versions (
-		connection_id INTEGER PRIMARY KEY,
-		version TEXT NOT NULL
-	)`); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("initialize extension versions: %w", err)
+		return nil, fmt.Errorf("initialize connection database: %w", err)
 	}
 	return &Store{db: db}, nil
 }
@@ -128,149 +93,40 @@ func initialize(db *sql.DB) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	var version int
-	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+	// Existing databases keep their legacy tables. Leave user_version alone
+	// so a rolled-back host can initialize its own tables in a new database.
+	tx, err := db.Begin()
+	if err != nil {
 		return err
 	}
-	switch version {
-	case 1:
-		return nil
-	case 0:
-		tx, err := db.Begin()
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		if _, err := tx.Exec(schema); err != nil {
-			return err
-		}
-		return tx.Commit()
-	default:
-		return fmt.Errorf("unsupported activity database version %d", version)
+	defer tx.Rollback()
+	if _, err := tx.Exec(schema); err != nil {
+		return err
 	}
+	return tx.Commit()
 }
 
 // Close releases the database connections. A host stops its registration first.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Append records a batch atomically, discarding calls that started before the last Clear.
-// IDs are assigned by the database, independently of the supplied IDs.
-func (s *Store) Append(entries []Call) error {
-	if len(entries) == 0 {
-		return nil
-	}
-	for _, entry := range entries {
-		if len(entry.Method) > maxLabelBytes || len(entry.Result) > maxLabelBytes || len(entry.Detail) > maxDetailBytes {
-			return errors.New("activity metadata exceeds its size limit")
-		}
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	stmt, err := tx.Prepare(`
-INSERT INTO calls (started, method, result, detail, duration)
-SELECT ?1, ?2, ?3, ?4, ?5 FROM activity_state WHERE id = 1 AND ?1 >= cleared_at`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	var total, succeeded int64
-	for _, entry := range entries {
-		result, err := stmt.Exec(entry.Started.UnixNano(), entry.Method, entry.Result, entry.Detail, int64(entry.Duration))
-		if err != nil {
-			return err
-		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		total += n
-		if entry.Result == "ok" {
-			succeeded += n
-		}
-	}
-	if total != 0 {
-		if _, err := tx.Exec(`UPDATE activity_state SET total = total + ?, succeeded = succeeded + ? WHERE id = 1`, total, succeeded); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// Clear removes the history and advances its cutoff without changing live connections.
-func (s *Store) Clear() error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// SQLite evaluates this clock only after the transaction owns the write lock.
-	if _, err := tx.Exec(`UPDATE activity_state SET cleared_at = activity_now_ns(), total = 0, succeeded = 0 WHERE id = 1`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`DELETE FROM calls`); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-// Read returns counts and up to limit calls from one read transaction.
-// before is exclusive; zero starts at the newest entry. A nonpositive limit reads
-// counts only; a limit above 200 is capped at 200.
-func (s *Store) Read(before int64, limit int) (Snapshot, error) {
+// Read returns a consistent snapshot of live connections and the last version.
+func (s *Store) Read() (Snapshot, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Snapshot{}, err
 	}
 	defer tx.Rollback()
 	var snapshot Snapshot
-	if err := tx.QueryRow(`SELECT total, succeeded,
-		coalesce((SELECT version FROM extension_versions WHERE connection_id = 0), '')
-		FROM activity_state WHERE id = 1`).Scan(&snapshot.Total, &snapshot.Succeeded, &snapshot.LastExtensionVersion); err != nil {
+	if err := tx.QueryRow(`SELECT coalesce((SELECT version FROM extension_versions WHERE connection_id = 0), '')`).Scan(&snapshot.LastExtensionVersion); err != nil {
 		return Snapshot{}, err
 	}
 	if err := readConnections(tx, &snapshot); err != nil {
 		return Snapshot{}, err
 	}
-	if limit > 0 {
-		snapshot.Calls, err = readCalls(tx, before, min(limit, maxPageSize))
-		if err != nil {
-			return Snapshot{}, err
-		}
-	}
 	if err := tx.Commit(); err != nil {
 		return Snapshot{}, err
 	}
 	return snapshot, nil
-}
-
-func readCalls(tx *sql.Tx, before int64, limit int) ([]Call, error) {
-	const selectCalls = `SELECT id, started, method, result, detail, duration FROM calls`
-	var rows *sql.Rows
-	var err error
-	if before == 0 {
-		rows, err = tx.Query(selectCalls+` ORDER BY id DESC LIMIT ?`, limit)
-	} else {
-		rows, err = tx.Query(selectCalls+` WHERE id < ? ORDER BY id DESC LIMIT ?`, before, limit)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var calls []Call
-	for rows.Next() {
-		var call Call
-		var started, duration int64
-		if err := rows.Scan(&call.ID, &started, &call.Method, &call.Result, &call.Detail, &duration); err != nil {
-			return nil, err
-		}
-		call.Started = time.Unix(0, started).UTC()
-		call.Duration = time.Duration(duration)
-		calls = append(calls, call)
-	}
-	return calls, rows.Err()
 }
 
 type connector struct {
@@ -279,9 +135,6 @@ type connector struct {
 
 var activityDriver = sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
 	if _, err := conn.Exec(`PRAGMA temp_store = MEMORY; PRAGMA trusted_schema = OFF`, nil); err != nil {
-		return err
-	}
-	if err := conn.RegisterFunc("activity_now_ns", func() int64 { return time.Now().UTC().UnixNano() }, false); err != nil {
 		return err
 	}
 	return conn.RegisterFunc("activity_process_status", processStatus, false)

@@ -25,8 +25,7 @@ import (
 
 const (
 	appName             = "ATSH_Fox-WebUsb-HID"
-	pageSize            = 75
-	minWidth, minHeight = 760, 640
+	minWidth, minHeight = 760, 300
 )
 
 type command uint8
@@ -35,9 +34,6 @@ const (
 	refresh command = iota
 	register
 	unregister
-	clearHistory
-	older
-	latest
 )
 
 type model struct {
@@ -45,8 +41,6 @@ type model struct {
 	regErr, dbErr, notice string
 	failed                bool
 	snapshot              activity.Snapshot
-	before                int64
-	hasOlder              bool
 }
 
 type releaseState struct {
@@ -58,15 +52,12 @@ type releaseState struct {
 
 type dashboard struct {
 	model
-	dir           string
-	busy, confirm bool
-	selected      int
-	selectedID    int64
-	list          ui.ListState
-	send          func(command)
-	win           *mygo.Window
-	updates       releaseState
-	startCheck    func()
+	dir        string
+	busy       bool
+	send       func(command)
+	win        *mygo.Window
+	updates    releaseState
+	startCheck func()
 }
 
 func Run(exe string) error {
@@ -90,9 +81,9 @@ func Run(exe string) error {
 	mygo.App.WhenReady(func() {
 		requests := make(chan command, 1)
 		stopped = make(chan struct{})
-		app := dashboard{dir: dir, busy: true, selected: -1, send: func(action command) { requests <- action }}
+		app := dashboard{dir: dir, busy: true, send: func(action command) { requests <- action }}
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title: appName, Width: 1000, Height: 748, MinWidth: minWidth, MinHeight: minHeight,
+			Title: appName, Width: 860, Height: 340, MinWidth: minWidth, MinHeight: minHeight,
 			TitleBarStyle: mygo.TitleBarHidden, HideWindowButtons: true,
 			Content: ui.View(app.view),
 		})
@@ -144,12 +135,6 @@ func monitor(dir string, reg registration.Registration, requests <-chan command,
 		case unregister:
 			actionErr = reg.Unregister()
 			current.notice = "已取消注册。Firefox 原有连接会在浏览器断开时结束。"
-		case older:
-			if n := len(current.snapshot.Calls); n != 0 && current.hasOlder {
-				current.before = current.snapshot.Calls[n-1].ID
-			}
-		case latest:
-			current.before = 0
 		}
 		state, err := reg.Status()
 		current.state, current.regErr = state, errorText(err)
@@ -158,29 +143,8 @@ func monitor(dir string, reg registration.Registration, requests <-chan command,
 		} else {
 			err = nil
 		}
-		if action == clearHistory {
-			actionErr = err
-			if store != nil {
-				actionErr = store.Clear()
-			}
-			if actionErr == nil {
-				current.before = 0
-			}
-			current.notice = "已清空调用次数和详情。"
-		}
 		if err == nil {
-			var snapshot activity.Snapshot
-			snapshot, err = store.Read(current.before, pageSize+1)
-			if err == nil && current.before != 0 && len(snapshot.Calls) == 0 {
-				// Another management window cleared history while this one was on an older page.
-				current.before = 0
-				snapshot, err = store.Read(0, pageSize+1)
-			}
-			if err == nil {
-				current.hasOlder = len(snapshot.Calls) > pageSize
-				snapshot.Calls = snapshot.Calls[:min(pageSize, len(snapshot.Calls))]
-				current.snapshot = snapshot
-			}
+			current.snapshot, err = store.Read()
 		}
 		current.dbErr = errorText(err)
 		if actionErr != nil {
@@ -207,12 +171,10 @@ func monitor(dir string, reg registration.Registration, requests <-chan command,
 
 func (m model) changed(other model) bool {
 	return m.state != other.state || m.regErr != other.regErr || m.dbErr != other.dbErr ||
-		m.before != other.before || m.hasOlder != other.hasOlder || m.snapshot.Total != other.snapshot.Total ||
-		m.snapshot.Succeeded != other.snapshot.Succeeded || m.snapshot.Active != other.snapshot.Active ||
+		m.snapshot.Active != other.snapshot.Active ||
 		m.snapshot.UnknownExtensionVersion != other.snapshot.UnknownExtensionVersion ||
 		m.snapshot.LastExtensionVersion != other.snapshot.LastExtensionVersion ||
-		!slices.Equal(m.snapshot.ExtensionVersions, other.snapshot.ExtensionVersions) ||
-		!slices.Equal(m.snapshot.Calls, other.snapshot.Calls)
+		!slices.Equal(m.snapshot.ExtensionVersions, other.snapshot.ExtensionVersions)
 }
 
 func errorText(err error) string {
@@ -223,14 +185,7 @@ func errorText(err error) string {
 }
 
 func (d *dashboard) apply(next model, explicit bool) {
-	if d.before != next.before {
-		d.list.ScrollTo(0, ui.Start)
-	}
 	d.model = next
-	d.selected = slices.IndexFunc(d.snapshot.Calls, func(c activity.Call) bool { return c.ID == d.selectedID })
-	if d.selected < 0 {
-		d.selectedID = 0
-	}
 	if explicit {
 		d.busy = false
 	}
@@ -254,15 +209,10 @@ func (d *dashboard) view(c *ui.Context) {
 					d.connection(c)
 					d.updateCard(c)
 				})
-				d.history(c)
 				ui.Row(c).FillWidth().Shrink(0).Gap(t.Space(2)).AlignItems(ui.Center).Children(func() {
 					md3e.Text(c, "数据目录", tokens.LabelMedium, true).Shrink(0)
 					md3e.Text(c, d.dir, tokens.BodySmall).MinWidth(0).SingleLine().Tooltip(d.dir)
 				})
-			})
-			md3e.ConfirmDialog(c.Key("clear-dialog"), &d.confirm, md3e.ConfirmDialogOptions{
-				Headline: "清空调用记录？", SupportingText: "会删除全部调用次数与详情，不会关闭 Firefox 连接。此操作无法撤销。",
-				ConfirmLabel: "确认清空", CancelLabel: "保留记录", Destructive: true, OnConfirm: func() { d.act(clearHistory) },
 			})
 		})
 	}).Fill()
@@ -448,100 +398,6 @@ func (d *dashboard) connectionLabel() (string, md3e.SemanticTone) {
 	return "当前未连接", md3e.ToneNeutral
 }
 
-func (d *dashboard) history(c *ui.Context) {
-	t := c.Theme()
-	md3e.OutlinedCard(c.Key("history"), func() {
-		ui.Column(c).Grow(1).MinHeight(0).Gap(t.Space(2)).Children(func() {
-			ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				md3e.Text(c, "调用记录", tokens.TitleLarge, true)
-				if d.dbErr == "" {
-					md3e.StatusPill(c.Key("total"), fmt.Sprintf("总计 %d", d.snapshot.Total), md3e.StatusPillOptions{Tone: md3e.TonePrimary})
-					md3e.StatusPill(c.Key("success"), fmt.Sprintf("成功 %d", d.snapshot.Succeeded), md3e.StatusPillOptions{Tone: md3e.ToneSuccess})
-				}
-				ui.Spacer(c)
-				if d.button(c.Key("clear"), "清空记录", md3e.ButtonTonal, d.snapshot.Total == 0 || d.dbErr != "") {
-					d.confirm = true
-				}
-			})
-			switch {
-			case d.dbErr != "":
-				md3e.EmptyState(c.Key("storage-error"), "无法读取本地记录", md3e.EmptyStateOptions{
-					Icon: symbols.Warning.Draw, Description: "请检查程序所在目录是否可写。",
-				}).Grow(1).MinHeight(0).Tooltip(d.dbErr)
-			case len(d.snapshot.Calls) == 0:
-				title, description := "还没有调用记录", "Firefox 与宿主通信后，记录会出现在这里。"
-				if d.state == "" {
-					title, description = "正在读取调用记录", "正在检查本机宿主状态。"
-				}
-				md3e.EmptyState(c.Key("empty"), title, md3e.EmptyStateOptions{
-					Icon: symbols.History.Draw, Description: description,
-				}).Grow(1).MinHeight(0)
-			default:
-				d.calls(c)
-			}
-		})
-	}, md3e.CardOptions{ShapeScale: tokens.ShapeLargeIncreased}).Grow(1).MinHeight(0)
-}
-
-func (d *dashboard) calls(c *ui.Context) {
-	t := c.Theme()
-	// Fixed widths fit an untruncated timestamp, result and durations. The
-	// operation column shares the remaining width with the detail column.
-	columns := [...]md3e.DataTableColumn{
-		{Title: "时间", Width: t.Rem(12)}, {Title: "操作"}, {Title: "结果", Width: t.Rem(8)},
-		{Title: "耗时", Width: t.Rem(7), Numeric: true}, {Title: "详情"},
-	}
-	previousSelection := d.selected
-	md3e.DataTable(c.Key("calls"), columns[:], len(d.snapshot.Calls), func(row, col int) {
-		entry := d.snapshot.Calls[row]
-		text := cellText(entry, col)
-		md3e.DataTableCellText(c, text).Tooltip(text)
-	}, md3e.DataTableOptions{State: &d.list, Selected: &d.selected, Hairline: true, Label: "调用记录表格",
-		ItemKey:  func(row int) any { return d.snapshot.Calls[row].ID },
-		RowLabel: func(row int) string { return d.snapshot.Calls[row].Method },
-	}).FillWidth().Grow(1).MinHeight(0)
-	if d.selected != previousSelection {
-		d.selectedID = 0
-		if d.selected >= 0 && d.selected < len(d.snapshot.Calls) {
-			d.selectedID = d.snapshot.Calls[d.selected].ID
-		}
-	}
-	if d.selected >= 0 && d.selected < len(d.snapshot.Calls) {
-		entry := d.snapshot.Calls[d.selected]
-		detail := fmt.Sprintf("%s · %s · %s", entry.Method, entry.Result, cmp.Or(entry.Detail, "无附加参数"))
-		md3e.Text(c, detail, tokens.BodyMedium).MaxLines(2).Shrink(0).Tooltip(detail)
-	}
-	ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-		pageLabel := "最新记录"
-		if d.before != 0 {
-			pageLabel = "较早记录"
-		}
-		md3e.Text(c, fmt.Sprintf("%s · 本页 %d 条", pageLabel, len(d.snapshot.Calls)), tokens.LabelMedium)
-		ui.Spacer(c)
-		if d.button(c.Key("latest"), "返回最新", md3e.ButtonText, d.before == 0) {
-			d.act(latest)
-		}
-		if d.button(c.Key("older"), "查看更早", md3e.ButtonText, !d.hasOlder) {
-			d.act(older)
-		}
-	})
-}
-
 func (d *dashboard) button(c *ui.Context, label string, variant md3e.ButtonVariant, disabled bool) bool {
 	return md3e.Button(c, label, md3e.ButtonOptions{Variant: variant, Size: tokens.SizeS, Disabled: disabled || d.busy}).Clicked()
-}
-
-func cellText(entry activity.Call, col int) string {
-	switch col {
-	case 0:
-		return entry.Started.Local().Format("01-02 15:04:05.000")
-	case 1:
-		return entry.Method
-	case 2:
-		return entry.Result
-	case 3:
-		return entry.Duration.Round(time.Microsecond).String()
-	default:
-		return cmp.Or(entry.Detail, "—")
-	}
 }

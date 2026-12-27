@@ -41,6 +41,7 @@ func (s *Store) StartConnection(extensionVersion string) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Row zero keeps the latest reported version after its live connection ends.
 	if extensionVersion != "" {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO extension_versions (connection_id, version)
 			VALUES (0, ?), (?, ?)`, extensionVersion, id, extensionVersion); err != nil {

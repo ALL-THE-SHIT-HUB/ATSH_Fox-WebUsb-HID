@@ -4,7 +4,7 @@
 
 ## 从源码构建
 
-需要 Go 1.27.3+、C 工具链、`pkg-config`、libusb 1.0 和 HIDAPI 0.14+ 开发文件。桌面界面使用 MyGo 和 mygo-md3e，SQLite 随宿主编译。使用与目标平台同架构的工具链：
+需要 Go 1.27.3+、C 工具链、`pkg-config`、libusb 1.0 和 HIDAPI 0.14+ 开发文件。桌面界面使用 MyGo 和 mygo-md3e；连接状态使用随宿主编译的 SQLite。使用与目标平台同架构的工具链：
 
 | 平台 | 依赖 |
 | --- | --- |
@@ -24,7 +24,7 @@ Windows 在 `-ldflags` 中加 `-H=windowsgui`，输出 `dist/fox-webusb-host.exe
 
 1. Windows 双击 `fox-webusb-host.exe`。Linux/macOS 从桌面环境或终端运行 `fox-webusb-host`（不带参数）。
 2. 点击 **注册到 Firefox**，然后加载扩展。在 Firefox 扩展设置里点击 **检查连接**，可查看宿主版本。桌面窗口分别显示注册状态、当前连接和扩展版本；连接结束后可查看上次报告的版本。关闭桌面管理窗口不会结束 Firefox 的设备连接。
-3. **调用记录**显示累计次数和成功数。可翻页、选中记录查看操作参数、结果及耗时，也可确认后清空次数和详情。记录不含网页来源、网页会话标识、设备路径或传输内容。**取消注册**阻止新连接，现有连接由 Firefox 断开。
+3. **取消注册**阻止新连接，现有连接由 Firefox 断开。
 
 Windows 只注册当前用户。程序将注册清单、`fox-webusb.sqlite3`、SQLite 辅助文件和原生界面崩溃日志放在可执行文件旁；请选择有写入权限的目录。若显示「已有其他注册」，先用原安装的取消注册入口移除它，再注册当前版本。Mozilla Firefox 在 Linux/macOS 只在固定位置读取清单：要使用程序内注册，请先把可执行文件放到 `~/.mozilla/native-messaging-hosts/`（Linux）或 `~/Library/Application Support/Mozilla/NativeMessagingHosts/`（macOS）。
 
