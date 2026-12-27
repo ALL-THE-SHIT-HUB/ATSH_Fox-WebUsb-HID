@@ -118,6 +118,7 @@ function Test-FoxRegistration([string] $Manifest) {
     $key = (Get-FoxRegistryRoot).OpenSubKey($FoxRegistryPath)
     if ($null -eq $key) { return $false }
     try {
+        if ($key.ValueCount -eq 0 -and $key.SubKeyCount -eq 0) { return $false }
         if (-not (Test-RegistryDefault $key $Manifest)) { throw "Existing native host registration conflicts: HKCU\$FoxRegistryPath" }
         return $true
     } finally { $key.Dispose() }
@@ -147,7 +148,13 @@ function New-FoxRegistration([string] $Manifest) {
             $key = $root.OpenSubKey($path)
             if ($null -ne $key) {
                 $key.Dispose()
-                if ($path -ceq $FoxRegistryPath) { throw "Existing native host registration conflicts: HKCU\$path" }
+                if ($path -ceq $FoxRegistryPath) {
+                    $key = $root.OpenSubKey($path, $true)
+                    try {
+                        if ($key.ValueCount -ne 0 -or $key.SubKeyCount -ne 0) { throw "Existing native host registration conflicts: HKCU\$path" }
+                        $key.SetValue('', $Manifest, [Microsoft.Win32.RegistryValueKind]::String)
+                    } finally { $key.Dispose() }
+                }
                 continue
             }
             $key = $root.CreateSubKey($path)

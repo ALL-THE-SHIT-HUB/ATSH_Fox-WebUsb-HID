@@ -73,7 +73,15 @@ type receipt struct {
 	err error
 }
 
-func Serve(in io.Reader, out io.Writer, backend usb.Backend, hidBackend hid.Backend, hidStalled func()) error {
+// Observer sees decoded requests and successfully written responses. It runs
+// on the dispatcher and writer respectively. They can overlap, and on a
+// fatal connection error a writer callback can still be in flight at return.
+type Observer interface {
+	Received(protocol.Request)
+	Replied(protocol.Response)
+}
+
+func Serve(in io.Reader, out io.Writer, backend usb.Backend, hidBackend hid.Backend, hidStalled func(), observer Observer) error {
 	defer backend.Close()
 	policy, err := usb.DefaultPolicy()
 	if err != nil {
@@ -142,6 +150,9 @@ func Serve(in io.Reader, out io.Writer, backend usb.Backend, hidBackend hid.Back
 				written <- err
 				return
 			}
+			if observer != nil {
+				observer.Replied(r)
+			}
 		}
 		written <- nil
 	}()
@@ -172,6 +183,9 @@ func Serve(in io.Reader, out io.Writer, backend usb.Backend, hidBackend hid.Back
 				return errors.New("non-increasing native request ID")
 			}
 			last = r.ID
+			if observer != nil {
+				observer.Received(r)
+			}
 			if r.V != 1 {
 				m.reply(r, nil, &protocol.Error{Name: "NotSupportedError", Code: "VERSION"})
 				m.cleanup()

@@ -80,7 +80,7 @@ func connectWithHID(t *testing.T, f *fixture, backend hid.Backend) *wire {
 	in, w := io.Pipe()
 	r, out := io.Pipe()
 	done := make(chan error, 1)
-	go func() { done <- Serve(in, out, f, backend, nil); out.Close(); in.Close() }()
+	go func() { done <- Serve(in, out, f, backend, nil, nil); out.Close(); in.Close() }()
 	t.Cleanup(func() { w.Close(); r.Close() })
 	c := &wire{t, w, r, done, 0}
 	c.call("hello", nil, "")

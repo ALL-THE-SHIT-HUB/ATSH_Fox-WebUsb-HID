@@ -13,6 +13,20 @@ type configResult struct {
 	ConfigurationValue *uint8 `json:"configurationValue"`
 }
 
+type transferInResult struct {
+	Status string `json:"status"`
+	Data   []byte `json:"data"`
+}
+
+func (r transferInResult) TransferOutcome() (string, int) { return r.Status, len(r.Data) }
+
+type transferOutResult struct {
+	Status       string `json:"status"`
+	BytesWritten int    `json:"bytesWritten"`
+}
+
+func (r transferOutResult) TransferOutcome() (string, int) { return r.Status, r.BytesWritten }
+
 func config(d *device, v uint8) *usb.Configuration {
 	for i := range d.info.Descriptor.Configurations {
 		c := &d.info.Descriptor.Configurations[i]
@@ -380,15 +394,9 @@ func (m *manager) start(d *device, r protocol.Request) {
 				if result.Status == "ok" || result.Count > 0 {
 					data = tr.Data[:result.Count]
 				}
-				value = struct {
-					Status string `json:"status"`
-					Data   []byte `json:"data"`
-				}{result.Status, data}
+				value = transferInResult{result.Status, data}
 			} else {
-				value = struct {
-					Status       string `json:"status"`
-					BytesWritten int    `json:"bytesWritten"`
-				}{result.Status, result.Count}
+				value = transferOutResult{result.Status, result.Count}
 			}
 		}
 		m.complete <- completion{d, value, err}

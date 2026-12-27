@@ -5,24 +5,48 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/desktop"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/hid"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/host"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/registration"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb/libusb"
 )
 
-const extensionID = "fox-webusb@all-the-shit-hub.github"
-
 func main() {
-	if len(os.Args) != 3 || !filepath.IsAbs(os.Args[1]) || os.Args[2] != extensionID {
+	exe, err := os.Executable()
+	if err != nil {
+		fail(err.Error())
+	}
+	exe, err = filepath.EvalSymlinks(exe)
+	if err != nil {
+		fail(err.Error())
+	}
+	switch {
+	case len(os.Args) == 1:
+		if err := desktop.Run(exe); err != nil {
+			fail(err.Error())
+		}
+	case len(os.Args) == 3 && filepath.IsAbs(os.Args[1]) && os.Args[2] == registration.ExtensionID:
+		if err := runNative(filepath.Dir(exe)); err != nil {
+			fail(err.Error())
+		}
+	default:
 		fail("invalid startup arguments")
 	}
+}
+
+func runNative(dir string) error {
 	backend, err := libusb.New()
 	if err != nil {
-		fail("USB backend initialization failed")
+		return fmt.Errorf("USB backend initialization failed: %w", err)
 	}
-	if err := host.Serve(os.Stdin, os.Stdout, backend, hid.New(), func() { fail("HID driver timeout") }); err != nil {
-		fail("native messaging connection failed")
+	journal := openJournal(dir)
+	var observer host.Observer
+	if journal != nil {
+		observer = journal
+		defer journal.close()
 	}
+	return host.Serve(os.Stdin, os.Stdout, backend, hid.New(), func() { fail("HID driver timeout") }, observer)
 }
 
 func fail(kind string) {
