@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fox WebUSB manual fixture</title>
+  <script src="fixture.js"></script>
+</head>
+<body>
+  <h1>Fox WebUSB manual fixture</h1>
+  <p>Use an authorized Raspberry Pi Pico running TinyUSB 0.18.0 <code>webusb_serial</code>
+    (<code>cafe:4011</code>). Test <code>http://localhost:8765/</code> and
+    <code>http://127.0.0.1:8765/</code> in separate tabs to check origin and document isolation.</p>
+  <p>Choose the fixture; choose it again to confirm the same object is returned with no extra
+    connect event. Open it, configure and claim it, connect the serial interface, then echo
+    three bytes. Release, close, and forget in that order. Reauthorize before testing unplug,
+    reload, or back/forward navigation. Record startup, operations, and events below.</p>
+  <p>
+    <button id="list">Get devices</button>
+    <button id="choose">Choose fixture</button>
+    <button id="wrong-filter">Try wrong filter</button>
+    <button id="excluded">Exclude fixture</button>
+    <button id="open">Open</button>
+    <button id="configure">Configure and claim</button>
+    <button id="connect">Connect serial and read greeting</button>
+    <button id="echo">Echo three bytes</button>
+    <button id="echo-loop">Echo once per second for 10 seconds</button>
+    <button id="release">Release interface</button>
+    <button id="close">Close</button>
+    <button id="forget">Forget</button>
+    <button id="reset">Probe reset support</button>
+  </p>
+  <pre id="results" aria-live="polite"></pre>
+</body>
+</html>
