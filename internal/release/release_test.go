@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/appversion"
 )
 
 func TestCheckRelease(t *testing.T) {
@@ -17,8 +19,8 @@ func TestCheckRelease(t *testing.T) {
 		fail bool
 	}{
 		{"newer numeric minor", 200, `{"tag_name":"v0.10.0","html_url":"https://example.invalid"}`, Result{"0.10.0", prefix + "v0.10.0"}, false},
-		{"unprefixed", 200, `{"tag_name":"0.4.1"}`, Result{"0.4.1", prefix + "0.4.1"}, false},
-		{"current", 200, `{"tag_name":"v0.4.0"}`, Result{Version: "0.4.0"}, false},
+		{"unprefixed", 200, `{"tag_name":"0.10.0"}`, Result{"0.10.0", prefix + "0.10.0"}, false},
+		{"current", 200, `{"tag_name":"v` + appversion.Current + `"}`, Result{Version: appversion.Current}, false},
 		{"older", 200, `{"tag_name":"v0.3.99"}`, Result{Version: "0.3.99"}, false},
 		{"none", 404, `{}`, Result{}, false},
 		{"rate limit", 403, `{}`, Result{}, true},

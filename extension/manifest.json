@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ATSH_Fox-WebUsb-HID",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "browser_specific_settings": {
     "gecko": {
       "id": "fox-webusb@all-the-shit-hub.github",

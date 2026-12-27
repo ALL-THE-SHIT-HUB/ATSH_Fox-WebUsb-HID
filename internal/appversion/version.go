@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const Current = "0.4.0"
+const Current = "0.4.1"
 
 // Parse accepts three canonical decimal components, each at most nine digits.
 func Parse(text string) ([3]int, bool) {
