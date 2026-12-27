@@ -37,6 +37,9 @@ type Call struct {
 // Snapshot contains global counts and one page of calls, ordered by descending ID.
 type Snapshot struct {
 	Total, Succeeded, Active int64
+	ExtensionVersions        []string
+	UnknownExtensionVersion  bool
+	LastExtensionVersion     string
 	Calls                    []Call
 }
 
@@ -93,6 +96,15 @@ func Open(dir string) (*Store, error) {
 	if err := initialize(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize activity database: %w", err)
+	}
+	// Keep the v1 tables and user_version readable by pre-version hosts.
+	// Row zero holds the most recently reported version after its port closes.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS extension_versions (
+		connection_id INTEGER PRIMARY KEY,
+		version TEXT NOT NULL
+	)`); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize extension versions: %w", err)
 	}
 	return &Store{db: db}, nil
 }
@@ -214,10 +226,12 @@ func (s *Store) Read(before int64, limit int) (Snapshot, error) {
 	}
 	defer tx.Rollback()
 	var snapshot Snapshot
-	if err := tx.QueryRow(`SELECT total, succeeded, (
-    SELECT coalesce(sum(CASE WHEN activity_process_status(pid, born, boot) = 1 THEN n ELSE 0 END), 0)
-    FROM (SELECT pid, born, boot, count(*) AS n FROM connections GROUP BY pid, born, boot)
-) FROM activity_state WHERE id = 1`).Scan(&snapshot.Total, &snapshot.Succeeded, &snapshot.Active); err != nil {
+	if err := tx.QueryRow(`SELECT total, succeeded,
+		coalesce((SELECT version FROM extension_versions WHERE connection_id = 0), '')
+		FROM activity_state WHERE id = 1`).Scan(&snapshot.Total, &snapshot.Succeeded, &snapshot.LastExtensionVersion); err != nil {
+		return Snapshot{}, err
+	}
+	if err := readConnections(tx, &snapshot); err != nil {
 		return Snapshot{}, err
 	}
 	if limit > 0 {

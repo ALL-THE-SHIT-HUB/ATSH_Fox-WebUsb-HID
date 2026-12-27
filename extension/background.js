@@ -150,6 +150,9 @@
     if (chooser?.connection === old) finishChooser(null, err("NetworkError", "HOST_UNAVAILABLE"));
     stopIdle();
   }
+  function reportedVersion(version) {
+    return typeof version === "string" && /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.exec(version)?.[0] === version ? version : null;
+  }
   function ensureNative() {
     if (nativeHello) return nativeHello;
     if (!browserAPI?.runtime?.connectNative) return Promise.reject(err("NetworkError", "HOST_UNAVAILABLE"));
@@ -171,22 +174,31 @@
     });
     connection.onDisconnect.addListener(() => { if (native === connection && generation === nativeGeneration) disconnectNative(); });
     const hello = new Promise((resolve, reject) => {
-      const id = nativeNextID++;
+      let id;
       const timer = setTimeout(() => {
-        if (native === connection && generation === nativeGeneration && nativePending.has(id)) {
-          nativePending.delete(id); reject(err("NetworkError", "TIMEOUT")); disconnectNative();
+        if (native === connection && generation === nativeGeneration && nativePending.delete(id)) {
+          reject(err("NetworkError", "TIMEOUT")); disconnectNative();
         }
       }, 5000);
-      nativePending.set(id, {
-        resolve: result => {
-          clearTimeout(timer);
-          if (!result || result.version !== 1) { reject(err("NotSupportedError", "VERSION")); disconnectNative(); }
-          else resolve(result);
-        },
-        reject: failure => { clearTimeout(timer); reject(failure); },
-      });
-      try { connection.postMessage({ v: 1, id, op: "hello", params: {} }); }
-      catch (_) { nativePending.delete(id); clearTimeout(timer); reject(err("NetworkError", "HOST_UNAVAILABLE")); disconnectNative(); }
+      function sendHello(extensionVersion) {
+        id = nativeNextID++;
+        nativePending.set(id, {
+          resolve: result => {
+            clearTimeout(timer);
+            if (!result || result.version !== 1) { reject(err("NotSupportedError", "VERSION")); disconnectNative(); }
+            else resolve(result);
+          },
+          reject: failure => {
+            // Strict v1 hosts reject the new field without completing the handshake.
+            if (extensionVersion && failure.code === "INVALID_PARAMS") sendHello();
+            else { clearTimeout(timer); reject(failure); }
+          },
+        });
+        const params = extensionVersion ? { extensionVersion } : {};
+        try { connection.postMessage({ v: 1, id, op: "hello", params }); }
+        catch (_) { nativePending.delete(id); clearTimeout(timer); reject(err("NetworkError", "HOST_UNAVAILABLE")); disconnectNative(); }
+      }
+      sendHello(reportedVersion(browserAPI.runtime.getManifest?.()?.version));
     });
     if (native === connection) nativeHello = hello;
     return hello.catch(failure => {
@@ -545,7 +557,11 @@
   }
 
   function probeHost() {
-    return hostProbe ??= ensureNative().then(info => ({ ok: true, hid: info.hid === true }), error => ({ ok: false, code: error.code }))
+    return hostProbe ??= ensureNative().then(info => ({
+      ok: true,
+      hid: info.hid === true,
+      hostVersion: reportedVersion(info.hostVersion),
+    }), error => ({ ok: false, code: error.code }))
       .finally(() => { hostProbe = null; stopIdle(); });
   }
   function onMessage(message, sender) {

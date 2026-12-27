@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/appversion"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/hid"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
 )
@@ -83,7 +84,13 @@ func connectWithHID(t *testing.T, f *fixture, backend hid.Backend) *wire {
 	go func() { done <- Serve(in, out, f, backend, nil, nil); out.Close(); in.Close() }()
 	t.Cleanup(func() { w.Close(); r.Close() })
 	c := &wire{t, w, r, done, 0}
-	c.call("hello", nil, "")
+	var hello struct {
+		Version     int    `json:"version"`
+		HostVersion string `json:"hostVersion"`
+	}
+	if err := json.Unmarshal(c.call("hello", nil, ""), &hello); err != nil || hello.Version != 1 || hello.HostVersion != appversion.Current {
+		t.Fatalf("old extension handshake got %+v, %v", hello, err)
+	}
 	return c
 }
 func (w *wire) send(op string, p map[string]any) int {

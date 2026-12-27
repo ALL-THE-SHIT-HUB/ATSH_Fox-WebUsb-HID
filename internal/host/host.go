@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/appversion"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/hid"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/protocol"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
@@ -202,9 +203,10 @@ func Serve(in io.Reader, out io.Writer, backend usb.Backend, hidBackend hid.Back
 				}
 				ready = true
 				m.reply(r, struct {
-					Version int  `json:"version"`
-					HID     bool `json:"hid,omitempty"`
-				}{1, m.hidRequests != nil}, nil)
+					Version     int    `json:"version"`
+					HID         bool   `json:"hid,omitempty"`
+					HostVersion string `json:"hostVersion"`
+				}{1, m.hidRequests != nil, appversion.Current}, nil)
 				continue
 			}
 			if r.Op == "hello" {

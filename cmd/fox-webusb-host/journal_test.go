@@ -17,7 +17,7 @@ func TestJournalPreservesOutcomesWithoutRecordingPayloads(t *testing.T) {
 	if j == nil {
 		t.Fatal("open journal failed")
 	}
-	j.Received(protocol.Request{V: 1, ID: 1, Op: "hello"})
+	j.Received(protocol.Request{V: 1, ID: 1, Op: "hello", Params: protocol.Params{ExtensionVersion: "0.4.0"}})
 	j.Replied(protocol.Response{ID: 1, OK: true})
 	j.Received(protocol.Request{V: 1, ID: 2, Op: "transfer_out", Params: protocol.Params{
 		Session: "sensitive-session", Device: "sensitive-device", EndpointNumber: 2, Data: []byte("sensitive-payload"),
@@ -38,7 +38,7 @@ func TestJournalPreservesOutcomesWithoutRecordingPayloads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Total != 4 || got.Succeeded != 1 || got.Active != 0 || len(got.Calls) != 4 {
+	if got.Total != 4 || got.Succeeded != 1 || got.Active != 0 || len(got.Calls) != 4 || got.LastExtensionVersion != "0.4.0" {
 		t.Fatalf("unexpected snapshot: %+v", got)
 	}
 	for i, want := range []struct{ method, result, detail string }{

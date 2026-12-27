@@ -15,10 +15,15 @@ import (
 // writer; no request or response buffers are retained by the journal.
 type journal struct {
 	mu      sync.Mutex
-	pending map[uint64]activity.Call
+	pending map[uint64]journalEntry
 	closed  bool
-	rows    chan activity.Call
+	rows    chan journalEntry
 	done    chan struct{}
+}
+
+type journalEntry struct {
+	activity.Call
+	extensionVersion string
 }
 
 func openJournal(dir string) *journal {
@@ -27,7 +32,7 @@ func openJournal(dir string) *journal {
 		journalError(err)
 		return nil
 	}
-	j := &journal{pending: make(map[uint64]activity.Call), rows: make(chan activity.Call, 64), done: make(chan struct{})}
+	j := &journal{pending: make(map[uint64]journalEntry), rows: make(chan journalEntry, 64), done: make(chan struct{})}
 	go j.run(store)
 	return j
 }
@@ -39,11 +44,12 @@ func journalError(err error) {
 }
 
 func (j *journal) Received(r protocol.Request) {
-	entry := activity.Call{Started: time.Now(), Method: "invalid_request"}
+	entry := journalEntry{Call: activity.Call{Started: time.Now(), Method: "invalid_request"}}
 	// Op is caller input until protocol validation succeeds. Never persist
 	// unknown operation names or invalid request fields.
 	if r.V == 1 && r.Error == nil {
 		entry.Method, entry.Detail = r.Op, requestDetail(r)
+		entry.extensionVersion = r.Params.ExtensionVersion
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -124,10 +130,10 @@ func (j *journal) run(store *activity.Store) {
 			}
 			if entry.Method == "hello" && entry.Result == "ok" {
 				var err error
-				stop, err = store.StartConnection()
+				stop, err = store.StartConnection(entry.extensionVersion)
 				journalError(err)
 			}
-			batch[queued] = entry
+			batch[queued] = entry.Call
 			queued++
 			if queued == len(batch) {
 				flush()

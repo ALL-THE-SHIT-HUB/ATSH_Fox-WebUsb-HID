@@ -138,6 +138,27 @@ func TestReadDefersUnsupportedVersionToHost(t *testing.T) {
 	}
 }
 
+func TestHelloExtensionVersion(t *testing.T) {
+	for _, tc := range []struct{ params, want string }{
+		{`{"extensionVersion":"0.4.0"}`, "0.4.0"},
+		{`{"extensionVersion":null}`, ""},
+		{`{"extensionVersion":"4.0"}`, ""},
+		{`{"extensionVersion":"04.0.0"}`, ""},
+		{`{"extensionVersion":"0.4.0\n"}`, ""},
+		{`{"extensionVersion":"0.4.0000000000"}`, ""},
+		{`{"extensionVersion":"0.4.0","extensionVersion":"0.4.1"}`, ""},
+		{`{"extensionVersion":"0.4.0","unknown":true}`, ""},
+	} {
+		r, err := readParams("hello", tc.params)
+		if err != nil || r.Params.ExtensionVersion != tc.want || (r.Error == nil) != (tc.want != "") {
+			t.Errorf("%s: got %+v, %v", tc.params, r, err)
+		}
+	}
+	if r, err := readParams("scan", `{"extensionVersion":"0.4.0"}`); err != nil || r.Error == nil {
+		t.Fatalf("scan accepted handshake metadata: %+v, %v", r, err)
+	}
+}
+
 const target = `"session":"doc","device":"attachment"`
 
 func TestHIDReportFrame(t *testing.T) {

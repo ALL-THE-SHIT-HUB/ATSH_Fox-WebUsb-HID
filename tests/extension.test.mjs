@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { checkLatestRelease } from "../extension/releases.mjs";
 
-function loadBackground({ devices = [], hidDevices, nativeResponse, fakeTimers = false, acceptRequests = true, windowReady } = {}) {
+function loadBackground({ devices = [], hidDevices, nativeResponse, fakeTimers = false, acceptRequests = true, windowReady, extensionVersion } = {}) {
   const connectListeners = [];
   const messageListeners = [];
   const removedListeners = [];
@@ -12,10 +13,12 @@ function loadBackground({ devices = [], hidDevices, nativeResponse, fakeTimers =
   const nativeConnections = [];
   const timers = new Map();
   let nextTimer = 1;
-  const setTimer = (callback, delay) => { const id = nextTimer++; timers.set(id, { callback, delay }); return id; };
+  let now = 0;
+  const setTimer = (callback, delay) => { const id = nextTimer++; timers.set(id, { callback, due: now + delay }); return id; };
   const clearTimer = id => timers.delete(id);
-  function fireTimers(delay) {
-    for (const [id, timer] of timers) if (timer.delay === delay) { timers.delete(id); timer.callback(); }
+  function advanceTime(ms) {
+    now += ms;
+    for (const [id, timer] of timers) if (timer.due <= now) { timers.delete(id); timer.callback(); }
   }
   function makeNative() {
     const nativeMessageListeners = [];
@@ -54,6 +57,7 @@ function loadBackground({ devices = [], hidDevices, nativeResponse, fakeTimers =
       runtime: {
         connectNative() { return makeNative(); },
         getURL(path) { return `moz-extension://test/${path}`; },
+        ...(extensionVersion !== undefined && { getManifest() { return { version: extensionVersion }; } }),
         onConnect: { addListener(fn) { connectListeners.push(fn); } },
         onMessage: { addListener(fn) { messageListeners.push(fn); } },
       },
@@ -78,7 +82,12 @@ function loadBackground({ devices = [], hidDevices, nativeResponse, fakeTimers =
     api: context.__foxWebUSBBackground,
     nativeMessages,
     get native() { return nativeConnections.at(-1); },
-    fireTimers,
+    advanceTime,
+    probe() {
+      return messageListeners[0]({ type: "fox-webusb-settings-v1", action: "probe" }, {
+        id: "fox-webusb@all-the-shit-hub.github", url: context.browser.runtime.getURL("settings.html"),
+      });
+    },
     connect(port, sender = { id: "fox-webusb@all-the-shit-hub.github", tab: { id: 7, incognito: false }, frameId: 0, url: "https://example.test/", origin: "https://example.test" }) {
       port.sender = sender;
       for (const listener of connectListeners) listener(port);
@@ -255,6 +264,96 @@ test("a USB-only host reports that HID needs an update without dropping USB", as
   } finally { page.disconnect(); }
 });
 
+test("the settings probe exchanges versions without scanning or keeping an idle connection", async () => {
+  const fixture = loadBackground({ extensionVersion: "0.4.0", nativeResponse(message, listeners) {
+    for (const listener of listeners) listener({ v: 1, id: message.id, ok: true, result: { version: 1, hid: true, hostVersion: "0.5.0" } });
+  } });
+  assert.deepEqual({ ...await fixture.probe() }, { ok: true, hid: true, hostVersion: "0.5.0" });
+  const firstPort = fixture.native;
+  assert.deepEqual(fixture.nativeMessages.map(({ op, params }) => [op, params.extensionVersion]), [["hello", "0.4.0"]]);
+  await fixture.probe();
+  assert.notEqual(fixture.native, firstPort);
+});
+
+test("a strict v1 host accepts the legacy hello on the same port with the next ID", async () => {
+  let firstPort;
+  const fixture = loadBackground({ extensionVersion: "0.4.0", nativeResponse(message, listeners) {
+    if ("extensionVersion" in message.params) {
+      firstPort = fixture.native;
+      for (const listener of listeners) listener({ v: 1, id: message.id, ok: false, error: { name: "TypeError", code: "INVALID_PARAMS" } });
+    } else {
+      respond(message, listeners);
+    }
+  } });
+  assert.deepEqual({ ...await fixture.probe() }, { ok: true, hid: false, hostVersion: null });
+  assert.ok(firstPort);
+  assert.equal(fixture.native, firstPort);
+  assert.deepEqual(fixture.nativeMessages.map(({ id, op, params }) => [id, op, { ...params }]), [
+    [1, "hello", { extensionVersion: "0.4.0" }], [2, "hello", {}],
+  ]);
+});
+
+test("an invalid legacy hello is not retried again", async () => {
+  const fixture = loadBackground({ extensionVersion: "0.4.0", nativeResponse(message, listeners) {
+    for (const listener of listeners) listener({ v: 1, id: message.id, ok: false, error: { name: "TypeError", code: "INVALID_PARAMS" } });
+  } });
+  assert.deepEqual({ ...await fixture.probe() }, { ok: false, code: "INVALID_PARAMS" });
+  assert.deepEqual(fixture.nativeMessages.map(({ id }) => id), [1, 2]);
+});
+
+test("the legacy fallback shares the original five-second hello deadline", async () => {
+  let rejectFirst;
+  const fixture = loadBackground({ extensionVersion: "0.4.0", fakeTimers: true, nativeResponse(message, listeners) {
+    if (message.id === 1) rejectFirst = () => {
+      for (const listener of listeners) listener({ v: 1, id: message.id, ok: false, error: { name: "TypeError", code: "INVALID_PARAMS" } });
+    };
+  } });
+  const probe = fixture.probe();
+  fixture.advanceTime(4999);
+  rejectFirst();
+  await tick();
+  assert.deepEqual(fixture.nativeMessages.map(({ id }) => id), [1, 2]);
+  fixture.advanceTime(1);
+  // Also release the future timer in a regression that resets the deadline.
+  const unresolved = {};
+  const result = await Promise.race([probe, tick().then(() => unresolved)]);
+  fixture.advanceTime(5000);
+  assert.deepEqual({ ...result }, { ok: false, code: "TIMEOUT" });
+});
+
+test("invalid or missing manifest versions use only the legacy hello", async () => {
+  for (const extensionVersion of [undefined, "0.4.0\n", "0.4.1000000000", "v0.4.0", "0.04.0"]) {
+    const fixture = loadBackground({ extensionVersion });
+    assert.equal((await fixture.probe()).ok, true);
+    assert.deepEqual(fixture.nativeMessages.map(({ params }) => ({ ...params })), [{}]);
+  }
+});
+
+test("update lookup compares stable versions numerically and derives the canonical release URL", async () => {
+  const result = await checkLatestRelease("0.9.99", async (url, options) => {
+    assert.equal(url, "https://api.github.com/repos/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/releases/latest");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    assert.ok(options.signal instanceof AbortSignal);
+    return new Response(JSON.stringify({ tag_name: "v0.10.0", draft: false, prerelease: false, html_url: "https://untrusted.example/" }));
+  });
+  assert.deepEqual(result, { state: "newer", version: "0.10.0", url: "https://github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/releases/tag/v0.10.0" });
+  const unprefixed = await checkLatestRelease("0.4.0", async () => new Response(JSON.stringify({ tag_name: "0.4.1" })));
+  assert.equal(unprefixed.url, "https://github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/releases/tag/0.4.1");
+});
+
+test("update lookup exposes no link for current, missing, malformed or failed responses", async () => {
+  for (const tag of ["v0.4.0", "0.3.99"]) {
+    assert.deepEqual(await checkLatestRelease("0.4.0", async () => new Response(JSON.stringify({ tag_name: tag }))), { state: "current" });
+  }
+  assert.deepEqual(await checkLatestRelease("0.4.0", async () => new Response(null, { status: 404 })), { state: "no-release" });
+  for (const tag_name of ["v9.0.0/../custom", "v9.0.0%2Fcustom", "v9.0.0-rc.1", "v9.0.0\n", "v09.0.0", "v1000000000.0.0"]) {
+    await assert.rejects(checkLatestRelease("0.4.0", async () => new Response(JSON.stringify({ tag_name }))));
+  }
+  await assert.rejects(checkLatestRelease("0.4.0", async () => new Response(null, { status: 429 })));
+  await assert.rejects(checkLatestRelease("0.4.0", async () => new Response(JSON.stringify({ tag_name: "v9.0.0", prerelease: true }))));
+});
+
 function respond(message, listeners) {
   const result = message.op === "hello" ? { version: 1 } : message.op === "scan" ? { devices: [nativeDevice()] } : responseFor(message);
   for (const listener of listeners) listener({ v: 1, id: message.id, ok: true, result });
@@ -318,7 +417,7 @@ test("a five-second transfer RPC timeout invalidates the grant without replay", 
     const alias = await authorize(fixture, p, 1);
     p.send({ id: 2, method: "transferOut", device: alias, args: { endpointNumber: 3, data: "AQI=" } });
     await tick();
-    fixture.fireTimers(5000);
+    fixture.advanceTime(5000);
     await tick();
     assert.equal(p.messages.find(message => message.id === 2).error.code, "TIMEOUT");
     assert.equal(p.messages.filter(message => message.event === "disconnect").length, 1);

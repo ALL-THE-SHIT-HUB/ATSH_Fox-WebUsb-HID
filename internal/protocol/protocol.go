@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/appversion"
 	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
 )
 
@@ -37,6 +38,7 @@ type Request struct {
 }
 
 type Params struct {
+	ExtensionVersion   string
 	Session            string
 	Device             string
 	Direction          string
@@ -157,15 +159,18 @@ const (
 	lengthField
 	dataField
 	reportIDField
+	extensionVersionField
 )
 
 const deviceFields = sessionField | deviceField
 
 func decodeParams(op string, body []byte) (Params, *Error) {
-	var expected, limit int
+	var expected, optional, limit int
 	var unsupported bool
 	switch op {
-	case "hello", "scan", "hid_scan":
+	case "hello":
+		optional = extensionVersionField
+	case "scan", "hid_scan":
 	case "end_session":
 		expected = sessionField
 	case "authorize", "revoke", "open", "close", "reset", "hid_authorize", "hid_revoke", "hid_open", "hid_close", "hid_read":
@@ -204,6 +209,11 @@ func decodeParams(op string, body []byte) (Params, *Error) {
 		var field int
 		var valid bool
 		switch key {
+		case "extensionVersion":
+			field = extensionVersionField
+			if optional&field != 0 && scalar(value, &p.ExtensionVersion) {
+				_, valid = appversion.Parse(p.ExtensionVersion)
+			}
 		case "session":
 			field, valid = sessionField, scalar(value, &p.Session)
 		case "device":
@@ -234,11 +244,11 @@ func decodeParams(op string, body []byte) (Params, *Error) {
 				p.Data, valid = decodeData(value, limit)
 			}
 		}
-		if !valid || expected&field == 0 || seen&field != 0 {
+		if !valid || (expected|optional)&field == 0 || seen&field != 0 {
 			invalid = true
 		}
 		seen |= field
-	}) || invalid || seen != expected {
+	}) || invalid || seen&expected != expected {
 		return Params{}, invalidParams()
 	}
 	if unsupported {

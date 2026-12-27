@@ -23,10 +23,14 @@ Windows 在 `-ldflags` 中加 `-H=windowsgui`，输出 `dist/fox-webusb-host.exe
 ## 管理原生宿主
 
 1. Windows 双击 `fox-webusb-host.exe`。Linux/macOS 从桌面环境或终端运行 `fox-webusb-host`（不带参数）。
-2. 点击 **注册到 Firefox**，然后加载扩展。在 Firefox 扩展设置里点击 **检查连接**，或打开网页的设备选择窗口。桌面窗口区分注册状态与已经握手的当前连接；Firefox 空闲断开后，桌面会显示未连接。关闭桌面管理窗口不会结束 Firefox 的设备连接。
+2. 点击 **注册到 Firefox**，然后加载扩展。在 Firefox 扩展设置里点击 **检查连接**，可查看宿主版本。桌面窗口分别显示注册状态、当前连接和扩展版本；连接结束后可查看上次报告的版本。关闭桌面管理窗口不会结束 Firefox 的设备连接。
 3. **调用记录**显示累计次数和成功数。可翻页、选中记录查看操作参数、结果及耗时，也可确认后清空次数和详情。记录不含网页来源、网页会话标识、设备路径或传输内容。**取消注册**阻止新连接，现有连接由 Firefox 断开。
 
 Windows 只注册当前用户。程序将注册清单、`fox-webusb.sqlite3`、SQLite 辅助文件和原生界面崩溃日志放在可执行文件旁；请选择有写入权限的目录。若显示「已有其他注册」，先用原安装的取消注册入口移除它，再注册当前版本。Mozilla Firefox 在 Linux/macOS 只在固定位置读取清单：要使用程序内注册，请先把可执行文件放到 `~/.mozilla/native-messaging-hosts/`（Linux）或 `~/Library/Application Support/Mozilla/NativeMessagingHosts/`（macOS）。
+
+## 获取更新
+
+在 Firefox 扩展设置或桌面窗口点击 **检查更新**。两端分别用当前安装版本与 [GitHub Releases](https://github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/releases) 的最新稳定版比较；有新版时可打开发行页，按其中的说明获取对应产物。更新检查不会自动安装。发布时使用 `v主版本.次版本.修订号`（例如 `v0.4.0`），并在同一发行中列出匹配的宿主和扩展产物。
 
 ## 开发验收（独立测试账号）
 

@@ -5,11 +5,13 @@ package activity
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -211,11 +213,11 @@ func TestConnectionLifetime(t *testing.T) {
 	dir := t.TempDir()
 	store := openTestStore(t, dir)
 	monitor := openTestStore(t, dir)
-	stopFirst, err := store.StartConnection()
+	stopFirst, err := store.StartConnection("0.4.0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	stopSecond, err := store.StartConnection()
+	stopSecond, err := store.StartConnection("0.10.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,14 +229,15 @@ func TestConnectionLifetime(t *testing.T) {
 	if _, err := store.db.Exec(`INSERT INTO connections (pid, born, boot) VALUES (?, ?, ?)`, os.Getpid(), self.born+1, self.boot); err != nil {
 		t.Fatal(err)
 	}
-	if got := readTestStore(t, monitor, 0, 0); got.Active != 2 {
-		t.Fatalf("active with two connections and reused PID = %d", got.Active)
+	if got := readTestStore(t, monitor, 0, 0); got.Active != 2 || got.UnknownExtensionVersion ||
+		!slices.Equal(got.ExtensionVersions, []string{"0.10.0", "0.4.0"}) || got.LastExtensionVersion != "0.10.0" {
+		t.Fatalf("snapshot with two connections and reused PID = %+v", got)
 	}
 	if err := monitor.Clear(); err != nil {
 		t.Fatal(err)
 	}
-	if got := readTestStore(t, monitor, 0, 0); got.Active != 2 {
-		t.Fatalf("active after clearing history = %d", got.Active)
+	if got := readTestStore(t, monitor, 0, 0); got.Active != 2 || len(got.ExtensionVersions) != 2 {
+		t.Fatalf("snapshot after clearing history = %+v", got)
 	}
 	if err := stopFirst(); err != nil {
 		t.Fatal(err)
@@ -248,8 +251,44 @@ func TestConnectionLifetime(t *testing.T) {
 	if err := stopSecond(); err != nil {
 		t.Fatal(err)
 	}
-	if got := readTestStore(t, monitor, 0, 0); got.Active != 0 {
-		t.Fatalf("active after stopping both connections = %d", got.Active)
+	if got := readTestStore(t, monitor, 0, 0); got.Active != 0 || len(got.ExtensionVersions) != 0 || got.LastExtensionVersion != "0.10.0" {
+		t.Fatalf("snapshot after stopping both connections = %+v", got)
+	}
+}
+
+func TestVersionMetadataKeepsLegacyDatabaseUsable(t *testing.T) {
+	dir := t.TempDir()
+	legacy, err := sql.Open("sqlite3", filepath.Join(dir, databaseName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer legacy.Close()
+	if err := initialize(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`UPDATE activity_state SET total = 5 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	monitor := openTestStore(t, dir)
+	self, err := inspectProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacy.Exec(`INSERT INTO connections (pid, born, boot) VALUES (?, ?, ?)`, os.Getpid(), self.born, self.boot); err != nil {
+		t.Fatal(err)
+	}
+	stop, err := monitor.StartConnection("0.4.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	got := readTestStore(t, monitor, 0, 0)
+	if got.Total != 5 || got.Active != 2 || !got.UnknownExtensionVersion || !slices.Equal(got.ExtensionVersions, []string{"0.4.0"}) {
+		t.Fatalf("snapshot shared with a legacy writer = %+v", got)
+	}
+	var userVersion int
+	if err := legacy.QueryRow(`PRAGMA user_version`).Scan(&userVersion); err != nil || userVersion != 1 {
+		t.Fatalf("legacy schema version = %d, %v", userVersion, err)
 	}
 }
 
@@ -294,7 +333,7 @@ func TestConnectionProcessExit(t *testing.T) {
 	if got := readTestStore(t, monitor, 0, 0); got.Active != 0 {
 		t.Fatalf("active after child exit = %d", got.Active)
 	}
-	stop, err := monitor.StartConnection()
+	stop, err := monitor.StartConnection("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +352,7 @@ func TestConnectionProcessHelper(t *testing.T) {
 		return
 	}
 	s := openTestStore(t, dir)
-	stop, err := s.StartConnection()
+	stop, err := s.StartConnection("0.4.0")
 	if err != nil {
 		t.Fatal(err)
 	}
