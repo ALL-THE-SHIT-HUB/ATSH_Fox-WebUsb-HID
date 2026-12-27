@@ -42,7 +42,7 @@ sh installer/linux/uninstall.sh
 python3 -m http.server 8765 --bind 127.0.0.1 --directory tests/manual
 ```
 
-打开 `http://localhost:8765/`，按页面步骤操作。夹具使用 [TinyUSB 0.18.0 `webusb_serial`](https://github.com/hathach/tinyusb/tree/0.18.0/examples/device/webusb_serial) 的专用 Pico（VID/PID `cafe:4011`）。Windows 需要其 WinUSB 接口，Linux 需要测试账号已有此设备的访问权限。完成后退出测试 Firefox，再运行卸载命令。
+打开 `http://localhost:8765/`，按页面步骤操作。夹具运行 [TinyUSB 0.18.0 `webusb_serial`](https://github.com/hathach/tinyusb/tree/0.18.0/examples/device/webusb_serial)（VID/PID `cafe:4011`）。已实测的板型是微雪 RP2350-One：使用 Pico SDK 2.1.1，以 `-DFAMILY=rp2040 -DBOARD=pico_sdk -DPICO_BOARD=waveshare_rp2350_one` 配置该示例，构建 `webusb_serial.uf2`。仅在获准的专用测试板上刷写。Windows 需要其 WinUSB 接口，Linux 需要测试账号已有此设备的访问权限。完成后退出测试 Firefox，再运行卸载命令。
 
 Windows 不支持 `reset()` 或切换到其他 USB 配置。Linux 重置前须释放已声明的接口；macOS 重置导致设备重新枚举时，旧授权失效，网页需重新选择设备。
 
