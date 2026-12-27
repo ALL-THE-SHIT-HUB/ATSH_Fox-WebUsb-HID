@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ATSH_Fox-WebUsb-HID manual fixture</title>
+  <script src="fixture.js"></script>
+</head>
+<body>
+  <h1>ATSH_Fox-WebUsb-HID manual fixture</h1>
+  <p>Use an authorized RP2350-One or compatible board running TinyUSB 0.18.0 <code>webusb_serial</code>
+    (<code>cafe:4011</code>). To check origin and document isolation, open the same test page
+    in separate tabs using <code>127.0.0.1</code> and <code>localhost</code> with the same port.</p>
+  <p>Choose the fixture; choose it again to confirm the same object is returned with no extra
+    connect event. Open it, configure and claim it, connect the serial interface, then echo
+    three bytes. Release, close, and forget in that order. Reauthorize before testing unplug,
+    reload, or back/forward navigation. Record startup, operations, and events below.</p>
+  <p>
+    <button id="list">Get devices</button>
+    <button id="choose">Choose fixture</button>
+    <button id="wrong-filter">Try wrong filter</button>
+    <button id="excluded">Exclude fixture</button>
+    <button id="open">Open</button>
+    <button id="configure">Configure and claim</button>
+    <button id="connect">Connect serial and read greeting</button>
+    <button id="echo">Echo three bytes</button>
+    <button id="echo-loop">Echo once per second for 10 seconds</button>
+    <button id="release">Release interface</button>
+    <button id="close">Close</button>
+    <button id="forget">Forget</button>
+    <button id="reset">Probe reset support</button>
+  </p>
+  <pre id="results" aria-live="polite"></pre>
+</body>
+</html>
