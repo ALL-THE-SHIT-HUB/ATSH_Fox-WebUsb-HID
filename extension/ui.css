@@ -1,0 +1,77 @@
+:root {
+  color-scheme: light dark;
+  --surface: #faf8ff;
+  --container: #eeedf4;
+  --high: #e8e7ef;
+  --text: #1b1b23;
+  --muted: #454653;
+  --outline: #777785;
+  --primary: #4959aa;
+  --on-primary: #fff;
+  --accent: #dfe2ff;
+  --on-accent: #15266f;
+  --error: #ba1a1a;
+  background: var(--surface);
+  color: var(--text);
+  font: 14px/1.5 Roboto, system-ui, sans-serif;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --surface: #13131b; --container: #202129; --high: #2a2933;
+    --text: #e4e2ed; --muted: #c7c5d4; --outline: #9695a5;
+    --primary: #b9c3ff; --on-primary: #192978;
+    --accent: #313f90; --on-accent: #dfe2ff; --error: #ffb4ab;
+  }
+}
+:root[data-theme="dark"] {
+  --surface: #13131b; --container: #202129; --high: #2a2933;
+  --text: #e4e2ed; --muted: #c7c5d4; --outline: #9695a5;
+  --primary: #b9c3ff; --on-primary: #192978;
+  --accent: #313f90; --on-accent: #dfe2ff; --error: #ffb4ab;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+/* Firefox sizes the action panel from the root's intrinsic layout width. */
+:root.settings-popup { width: 358px; }
+.settings-popup h1 { font-size: 21px; overflow-wrap: anywhere; }
+main { padding: 20px; }
+header { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 23px; line-height: 1.25; font-weight: 500; }
+h2 { font-size: 15px; font-weight: 600; }
+.kicker, .muted, small { color: var(--muted); }
+.kicker { font-size: 12px; font-weight: 600; letter-spacing: .04em; }
+header img { flex: none; }
+.card { padding: 15px 16px; margin-block: 12px; border-radius: 20px; background: var(--container); }
+.origin { display: block; margin-block-start: 4px; color: var(--on-accent); overflow-wrap: anywhere; }
+.site { background: var(--accent); }
+.site .kicker { color: var(--on-accent); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.row > div, .device-name { min-width: 0; overflow-wrap: anywhere; }
+.buttons { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+button, select { font: inherit; }
+button { min-height: 40px; padding: 0 16px; border: 1px solid transparent; border-radius: 100px; color: var(--primary); background: transparent; cursor: pointer; white-space: nowrap; font-weight: 600; position: relative; }
+button.filled { background: var(--primary); color: var(--on-primary); }
+button.outlined { border-color: var(--outline); }
+button::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+button:not(:disabled):hover::after { background: currentColor; opacity: .08; }
+button:disabled, select:disabled, input:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+.device-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 4px; }
+.device-list li { background: var(--container); border-radius: 12px; padding: 10px 12px 10px 16px; }
+.device-list li:first-child { border-start-start-radius: 20px; border-start-end-radius: 20px; }
+.device-list li:last-child { border-end-start-radius: 20px; border-end-end-radius: 20px; }
+.device-name small { display: block; }
+#empty { margin-top: 12px; }
+.status { margin-top: 10px; color: var(--muted); }
+.status:empty { margin-top: 0; }
+.status[data-error] { color: var(--error); }
+.switch { appearance: none; display: inline-flex; align-items: center; width: 48px; height: 28px; padding: 0 4px; margin: 0; flex: none; border: 2px solid var(--outline); border-radius: 100px; background: var(--high); cursor: pointer; }
+.switch::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: var(--outline); }
+.switch:checked { justify-content: flex-end; background: var(--primary); border-color: var(--primary); }
+.switch:checked::before { width: 20px; height: 20px; background: var(--on-primary); }
+select { background: var(--surface); color: var(--text); border: 1px solid var(--outline); border-radius: 12px; padding: 7px 10px; min-height: 40px; }
+#host-status { margin-top: 6px; }

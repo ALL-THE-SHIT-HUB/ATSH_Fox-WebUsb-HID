@@ -9,7 +9,8 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb/internal/usb"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/hid"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
 )
 
 type fixture struct {
@@ -72,10 +73,14 @@ type wire struct {
 }
 
 func connect(t *testing.T, f *fixture) *wire {
+	return connectWithHID(t, f, nil)
+}
+
+func connectWithHID(t *testing.T, f *fixture, backend hid.Backend) *wire {
 	in, w := io.Pipe()
 	r, out := io.Pipe()
 	done := make(chan error, 1)
-	go func() { done <- Serve(in, out, f); out.Close(); in.Close() }()
+	go func() { done <- Serve(in, out, f, backend, nil); out.Close(); in.Close() }()
 	t.Cleanup(func() { w.Close(); r.Close() })
 	c := &wire{t, w, r, done, 0}
 	c.call("hello", nil, "")

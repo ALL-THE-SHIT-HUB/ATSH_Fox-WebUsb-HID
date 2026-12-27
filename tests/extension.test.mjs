@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 
-function loadBackground({ devices = [], nativeResponse, fakeTimers = false } = {}) {
+function loadBackground({ devices = [], hidDevices, nativeResponse, fakeTimers = false, acceptRequests = true, windowReady } = {}) {
   const connectListeners = [];
   const messageListeners = [];
   const removedListeners = [];
+  const windows = [];
   const nativeMessages = [];
   const nativeConnections = [];
   const timers = new Map();
@@ -27,9 +28,9 @@ function loadBackground({ devices = [], nativeResponse, fakeTimers = false } = {
         if (nativeResponse) {
           nativeResponse(message, nativeMessageListeners);
         } else if (message.op === "hello") {
-          for (const listener of nativeMessageListeners) listener({ id: message.id, result: { version: 1 } });
-        } else if (message.op === "scan") {
-          for (const listener of nativeMessageListeners) listener({ id: message.id, result: { devices } });
+          for (const listener of nativeMessageListeners) listener({ id: message.id, result: { version: 1, hid: !!hidDevices } });
+        } else if (message.op === "scan" || message.op === "hid_scan") {
+          for (const listener of nativeMessageListeners) listener({ id: message.id, result: { devices: message.op === "scan" ? devices : hidDevices } });
         } else {
           for (const listener of nativeMessageListeners) listener({ id: message.id, result: responseFor(message) });
         }
@@ -48,7 +49,7 @@ function loadBackground({ devices = [], nativeResponse, fakeTimers = false } = {
     clearTimeout: fakeTimers ? clearTimer : clearTimeout,
     setInterval,
     clearInterval,
-    crypto: { getRandomValues(bytes) { bytes.fill(0x11); return bytes; } },
+    crypto: globalThis.crypto,
     browser: {
       runtime: {
         connectNative() { return makeNative(); },
@@ -56,12 +57,19 @@ function loadBackground({ devices = [], nativeResponse, fakeTimers = false } = {
         onConnect: { addListener(fn) { connectListeners.push(fn); } },
         onMessage: { addListener(fn) { messageListeners.push(fn); } },
       },
-      tabs: {
-        async create() { return { id: 41 }; },
-        async remove(id) { removedListeners.push(id); },
+      storage: { local: { async get() { return { acceptRequests }; } } },
+      windows: {
+        async create({ url }) {
+          const id = windows.length + 1;
+          const win = { id, tabs: [{ windowId: id, id: 40 + id, incognito: false }], url };
+          windows.push(win);
+          if (windowReady) await windowReady;
+          return win;
+        },
+        async remove(id) { for (const listener of removedListeners) listener(id); },
         onRemoved: { addListener(fn) { removedListeners.push(fn); } },
-        onUpdated: { addListener() {} },
       },
+      tabs: { onUpdated: { addListener() {} } },
     },
   };
   vm.createContext(context);
@@ -75,14 +83,17 @@ function loadBackground({ devices = [], nativeResponse, fakeTimers = false } = {
       port.sender = sender;
       for (const listener of connectListeners) listener(port);
     },
-    chooserMessage(message, sender = { id: "fox-webusb@all-the-shit-hub.github", tab: { id: 41, incognito: false }, frameId: 0, url: "moz-extension://test/chooser.html?token=11111111111111111111111111111111" }) {
-      return messageListeners[0](message, sender);
+    closeWindow() { return context.browser.windows.remove(windows.at(-1).id); },
+    chooserMessage(message, overrides = {}) {
+      const win = windows.at(-1);
+      return messageListeners[0](message, { id: "fox-webusb@all-the-shit-hub.github", tab: win.tabs[0], frameId: 0, url: win.url, ...overrides });
     },
   };
 }
 
 function responseFor(message) {
   if (message.op === "open" || message.op === "reset") return { configurationValue: 1 };
+  if (message.op === "hid_receive_feature") return "AQI=";
   if (message.op === "control_in" || message.op === "transfer_in") return { status: "ok", data: "AQI=" };
   if (message.op === "control_out" || message.op === "transfer_out") return { status: "ok", bytesWritten: 2 };
   return null;
@@ -116,6 +127,133 @@ async function authorize(fixture, page, id) {
   await tick();
   return page.messages.find(message => message.id === id).result.device;
 }
+
+const request = (page, id) => page.send({ id, method: "requestDevice", args: { filters: [] } });
+const answer = (fixture, action, extra) => fixture.chooserMessage({
+  type: "fox-webusb-chooser-v1", token: fixture.api._state().chooser.token, action, ...extra,
+});
+
+test("closing the chooser before its creation reply ends only that request and allows a new one", async () => {
+  let created;
+  const fixture = loadBackground({ devices: [nativeDevice()], windowReady: new Promise(resolve => { created = resolve; }) });
+  const page = port(); fixture.connect(page);
+  try {
+    request(page, 1);
+    await tick();
+    await fixture.closeWindow();
+    created();
+    await tick();
+    assert.equal(page.messages.find(message => message.id === 1).error.name, "NotFoundError");
+    assert.equal(typeof await authorize(fixture, page, 2), "string");
+  } finally { page.disconnect(); }
+});
+
+test("a chooser can refresh an empty scan but cannot select from another tab", async () => {
+  const devices = [];
+  const fixture = loadBackground({ devices });
+  const page = port(); fixture.connect(page);
+  try {
+    request(page, 1);
+    await tick();
+    assert.equal((await answer(fixture, "init")).devices.length, 0);
+    devices.push(nativeDevice());
+    assert.equal((await answer(fixture, "refresh")).devices[0].device, "attachment-1");
+    const selection = { type: "fox-webusb-chooser-v1", token: fixture.api._state().chooser.token, action: "select", device: "attachment-1" };
+    assert.equal(await fixture.chooserMessage(selection, { tab: { id: 41, windowId: 2 } }), undefined);
+    assert.equal(fixture.nativeMessages.some(message => message.op === "authorize"), false);
+    assert.equal((await fixture.chooserMessage(selection)).ok, true);
+  } finally { page.disconnect(); }
+});
+
+test("closing during authorization rolls back only the selected device and allows retry", async () => {
+  let delayed;
+  const fixture = loadBackground({ nativeResponse(message, listeners) {
+    if (message.op === "authorize" && !delayed) delayed = () => respond(message, listeners);
+    else respond(message, listeners);
+  } });
+  const page = port(); fixture.connect(page);
+  try {
+    request(page, 1);
+    await tick();
+    const selection = answer(fixture, "select", { device: "attachment-1" });
+    await tick();
+    assert.equal(typeof delayed, "function");
+    await fixture.closeWindow();
+    delayed();
+    assert.equal((await selection).ok, false);
+    await tick();
+    assert.equal(page.messages.find(message => message.id === 1).error.name, "NotFoundError");
+    assert.equal(page.messages.some(message => message.event === "connect"), false);
+    assert.deepEqual(fixture.nativeMessages.filter(message => message.op === "revoke").map(message => message.params.device), ["attachment-1"]);
+    assert.equal(typeof await authorize(fixture, page, 2), "string");
+  } finally { page.disconnect(); }
+});
+
+test("pausing requests rejects new grants before starting the host", async () => {
+  const fixture = loadBackground({ acceptRequests: false });
+  const page = port(); fixture.connect(page);
+  try {
+    request(page, 1);
+    await tick();
+    assert.equal(page.messages.find(message => message.id === 1).error.code, "USB_REQUESTS_PAUSED");
+    assert.equal(fixture.nativeMessages.length, 0);
+  } finally { page.disconnect(); }
+});
+
+test("HID filters select a separate capability and cancel resolves an empty array", async () => {
+  const hid = { device: "attachment-1", descriptor: { vendorId: 0xcafe, productId: 0x4011,
+    collections: [{ usagePage: 0xff00, usage: 2, inputReports: [], children: [] }] } };
+  const fixture = loadBackground({ devices: [nativeDevice()], hidDevices: [hid] });
+  const page = port(); fixture.connect(page);
+  const requestHID = (id, usage) => {
+    const filters = Array.from({ length: 219 }, (_, vendorId) => ({ vendorId }));
+    filters.push({ usagePage: 0xff00, usage });
+    page.send({ id, method: "hidRequestDevice", args: { filters, exclusionFilters: [] } });
+  };
+  try {
+    const usbAlias = await authorize(fixture, page, 1);
+    requestHID(2, 3);
+    await tick();
+    assert.equal((await answer(fixture, "init")).devices.length, 0);
+    await fixture.closeWindow();
+    await tick();
+    assert.equal(page.messages.find(m => m.id === 2).result.length, 0);
+    requestHID(3, 2);
+    await tick();
+    assert.equal((await answer(fixture, "select", { device: "attachment-1" })).ok, true);
+    await tick();
+    const hidAlias = page.messages.find(m => m.id === 3).result[0].device;
+    assert.notEqual(usbAlias, hidAlias);
+    page.send({ id: 4, method: "hidOpen", device: usbAlias, args: {} });
+    page.send({ id: 5, method: "open", device: hidAlias, args: {} });
+    page.send({ id: 6, method: "hidReceiveFeatureReport", device: hidAlias, args: { reportId: 2 } });
+    await tick();
+    assert.equal(page.messages.find(m => m.id === 4).error.code, "ACCESS_DENIED");
+    assert.equal(page.messages.find(m => m.id === 5).error.code, "ACCESS_DENIED");
+    assert.equal(page.messages.find(m => m.id === 6).result, "AQI=");
+    page.send({ id: 7, method: "hidForget", device: hidAlias, args: {} });
+    await tick();
+    page.send({ id: 8, method: "getDevices", args: {} });
+    page.send({ id: 9, method: "hidGetDevices", args: {} });
+    await tick();
+    assert.equal(page.messages.find(m => m.id === 8).result[0].device, usbAlias);
+    assert.equal(page.messages.find(m => m.id === 9).result.length, 0);
+  } finally { page.disconnect(); }
+});
+
+test("a USB-only host reports that HID needs an update without dropping USB", async () => {
+  const fixture = loadBackground({ devices: [nativeDevice()] });
+  const page = port(); fixture.connect(page);
+  try {
+    const usbAlias = await authorize(fixture, page, 1);
+    page.send({ id: 2, method: "hidRequestDevice", args: { filters: [], exclusionFilters: [] } });
+    await tick();
+    assert.equal(page.messages.find(m => m.id === 2).error.code, "HID_HOST_UPDATE_REQUIRED");
+    page.send({ id: 3, method: "getDevices", args: {} });
+    await tick();
+    assert.equal(page.messages.find(m => m.id === 3).result[0].device, usbAlias);
+  } finally { page.disconnect(); }
+});
 
 function respond(message, listeners) {
   const result = message.op === "hello" ? { version: 1 } : message.op === "scan" ? { devices: [nativeDevice()] } : responseFor(message);

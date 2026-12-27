@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb/internal/usb"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
 )
 
 // A lower bound on the serialized descriptor, before string I/O and JSON

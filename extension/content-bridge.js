@@ -10,6 +10,7 @@
   const maxPending = 32;
   const maxEndpointData = 64 * 1024;
   const maxControlData = 4088;
+  const maxHIDData = 4096;
   const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   const invalid = { ok: false, error: { name: "TypeError", code: "INVALID_PARAMS" } };
   const denied = { ok: false, error: { name: "SecurityError", code: "ACCESS_DENIED" } };
@@ -40,6 +41,13 @@
       (!has(filter, "protocolCode") || has(filter, "subclassCode")));
   }
 
+  function hidFilters(value) {
+    return Array.isArray(value) && value.length <= 512 && value.every(filter => fields(filter, {}, {
+      vendorId: word, productId: word, usagePage: word, usage: word,
+    }) && Object.keys(filter).length > 0 && (!has(filter, "productId") || has(filter, "vendorId")) &&
+      (!has(filter, "usage") || has(filter, "usagePage")));
+  }
+
   const setup = (value) => fields(value, {
     requestType: (value) => value === "standard" || value === "class" || value === "vendor",
     recipient: (value) => value === "device" || value === "interface" || value === "endpoint" || value === "other",
@@ -61,6 +69,11 @@
   const noArgs = {};
   const interfaceArg = { interfaceNumber: octet };
   const methods = {
+    hidGetDevices: noArgs, hidRequestDevice: { filters: hidFilters, exclusionFilters: hidFilters },
+    hidOpen: noArgs, hidClose: noArgs, hidForget: noArgs,
+    hidSendReport: { reportId: octet, data: data(maxHIDData) },
+    hidSendFeatureReport: { reportId: octet, data: data(maxHIDData) },
+    hidReceiveFeatureReport: { reportId: octet },
     getDevices: noArgs, requestDevice: { filters }, open: noArgs, close: noArgs, forget: noArgs, reset: noArgs,
     selectConfiguration: { configurationValue: octet },
     claimInterface: interfaceArg, releaseInterface: interfaceArg,
@@ -88,9 +101,9 @@
   let activeDocument = true;
   let connection;
 
-  function emit(event, device) {
+  function emit(event, device, extra) {
     window.dispatchEvent(new window.CustomEvent("fox-webusb-event-v1", {
-      detail: cloneInto({ event, device }, window),
+      detail: cloneInto({ event, device, ...extra }, window),
     }));
   }
 
@@ -100,22 +113,28 @@
     if (disconnect) port.channel.disconnect();
     for (const { resolve } of port.pending.values()) resolve(failure);
     port.pending.clear();
-    for (const record of port.devices.values()) emit("disconnect", record);
+    for (const { device, kind } of port.devices.values()) emit("disconnect", device, { kind });
   }
 
-  function remember(port, record) {
-    port.devices.set(record.device, record);
+  function remember(port, device, kind) {
+    port.devices.set(device.device, { device, kind });
   }
 
   function receive(port, message) {
     if (connection !== port) return;
     if (message.event === "connect") {
-      remember(port, message.device);
-      emit("connect", message.device);
+      remember(port, message.device, message.kind);
+      emit("connect", message.device, { kind: message.kind });
       return;
     }
     if (message.event === "disconnect") {
-      if (port.devices.delete(message.device.device)) emit("disconnect", message.device);
+      if (port.devices.delete(message.device.device)) emit("disconnect", message.device, { kind: message.kind });
+      return;
+    }
+    if (message.event === "inputreport" && message.kind === "hid") {
+      if (port.devices.get(message.device.device)?.kind === "hid") {
+        emit("inputreport", message.device, { kind: "hid", reportId: message.reportId, data: message.data });
+      }
       return;
     }
     const request = port.pending.get(message.id);
@@ -127,9 +146,12 @@
     }
     if (request.method === "requestDevice") remember(port, message.result);
     if (request.method === "getDevices") for (const record of message.result) remember(port, record);
-    if (request.method === "forget") {
+    if (request.method === "hidRequestDevice" || request.method === "hidGetDevices") {
+      for (const record of message.result) remember(port, record, "hid");
+    }
+    if (request.method === "forget" || request.method === "hidForget") {
       const record = port.devices.get(request.alias);
-      if (port.devices.delete(request.alias)) emit("disconnect", record);
+      if (port.devices.delete(request.alias)) emit("disconnect", record.device, { kind: record.kind });
     }
     request.resolve({ ok: true, result: message.result });
   }
@@ -155,10 +177,11 @@
     if (typeof method !== "string" || typeof alias !== "string" || typeof argsJSON !== "string" ||
         !has(methods, method) || argsJSON.length > maxFrame) return pagePromise((resolve) => resolve(invalid));
     if (!activeDocument) return pagePromise((resolve) => resolve(cancelled));
-    if (method === "requestDevice" && (!navigator.userActivation.isActive || document.visibilityState !== "visible")) {
+    const chooser = method === "requestDevice" || method === "hidRequestDevice";
+    if (chooser && (!navigator.userActivation.isActive || document.visibilityState !== "visible")) {
       return pagePromise((resolve) => resolve(denied));
     }
-    const enumeration = method === "requestDevice" || method === "getDevices";
+    const enumeration = chooser || method === "getDevices" || method === "hidGetDevices";
     if ((enumeration ? alias !== "" : alias.length === 0 || alias.length > 128) ||
         !withinFrame(argsJSON)) return pagePromise((resolve) => resolve(invalid));
     let args;

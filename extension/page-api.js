@@ -6,6 +6,7 @@
   const maxControlData = 4088;
   const known = new Map();
   const enumerations = new Set();
+  const internal = Symbol();
   const arrayBufferSize = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
   const unavailable = { name: "NetworkError", code: "HOST_UNAVAILABLE" };
   const removed = { name: "NotFoundError", code: "NOT_FOUND" };
@@ -46,21 +47,32 @@
     return new Uint8Array(buffer, offset, length).toBase64();
   }
 
+  function transferStatus(value) {
+    const status = String(value);
+    if (!["ok", "stall", "babble"].includes(status)) throw new TypeError("Invalid USB transfer status");
+    return status;
+  }
+
   class USBInTransferResult {
-    constructor({ status, data }) {
-      this.status = status;
-      this.data = data === null ? null : new DataView(Uint8Array.fromBase64(data).buffer);
+    constructor(status, data = null) {
+      this.status = transferStatus(status);
+      if (data !== null && Object.prototype.toString.call(data) !== "[object DataView]") throw new TypeError("Expected a DataView");
+      this.data = data;
       Object.freeze(this);
     }
   }
 
   class USBOutTransferResult {
-    constructor({ status, bytesWritten }) {
-      this.status = status;
-      this.bytesWritten = bytesWritten;
+    constructor(status, bytesWritten = 0) {
+      this.status = transferStatus(status);
+      this.bytesWritten = bytesWritten >>> 0;
       Object.freeze(this);
     }
   }
+
+  const transferInResult = ({ status, data }) => new USBInTransferResult(status,
+    data === null ? null : new DataView(Uint8Array.fromBase64(data).buffer));
+  const transferOutResult = ({ status, bytesWritten }) => new USBOutTransferResult(status, bytesWritten);
 
   function assignVersion(fields, prefix, bcd) {
     fields[`${prefix}VersionMajor`] = (bcd >> 12) * 10 + ((bcd >> 8) & 15);
@@ -122,7 +134,8 @@
     #alias;
     #state;
 
-    constructor(alias, descriptor, state) {
+    constructor(key, alias, descriptor, state) {
+      if (key !== internal) throw new TypeError("Illegal constructor");
       this.#alias = alias;
       this.#state = state;
       const { vendorId, productId, bcdUSB, bcdDevice, deviceClass, deviceSubclass, deviceProtocol,
@@ -200,12 +213,12 @@
     }
 
     async controlTransferIn(setup, length) {
-      return this.#perform("controlTransferIn", { setup, length: uint(length, maxControlData) }, (result) => new USBInTransferResult(result));
+      return this.#perform("controlTransferIn", { setup, length: uint(length, maxControlData) }, transferInResult);
     }
 
     async controlTransferOut(setup, data) {
       return this.#perform("controlTransferOut", { setup, data: bytes(data, maxControlData, true) },
-        (result) => new USBOutTransferResult(result));
+        transferOutResult);
     }
 
     async clearHalt(direction, endpointNumber) {
@@ -214,12 +227,12 @@
 
     async transferIn(endpointNumber, length) {
       return this.#perform("transferIn", { endpointNumber: uint(endpointNumber, 15, 1), length: uint(length, maxEndpointData) },
-        (result) => new USBInTransferResult(result));
+        transferInResult);
     }
 
     async transferOut(endpointNumber, data) {
       return this.#perform("transferOut", { endpointNumber: uint(endpointNumber, 15, 1), data: bytes(data, maxEndpointData) },
-        (result) => new USBOutTransferResult(result));
+        transferOutResult);
     }
 
     reset() {
@@ -237,15 +250,21 @@
       return previous;
     }
     const state = { opened: false, configurationValue: record.configurationValue, claimed: new Map(), failure: null };
-    const entry = { state, device: new USBDevice(record.device, record.descriptor, state), announced: false };
+    const entry = { state, device: new USBDevice(internal, record.device, record.descriptor, state), announced: false };
     known.set(record.device, entry);
     return entry;
   }
 
+  class USBConnectionEvent extends Event {
+    constructor(type, init) {
+      super(type, init);
+      if (!(init?.device instanceof USBDevice)) throw new TypeError("Expected a USBDevice");
+      Object.defineProperty(this, "device", { value: init.device, enumerable: true });
+    }
+  }
+
   function dispatchDevice(event, device) {
-    const notification = new Event(event);
-    Object.defineProperty(notification, "device", { value: device, enumerable: true });
-    usb.dispatchEvent(notification);
+    usb.dispatchEvent(new USBConnectionEvent(event, { device }));
   }
 
   function removeDevice(alias, reason, expectedState) {
@@ -273,6 +292,11 @@
 
   class USB extends EventTarget {
     #handlers = { connect: null, disconnect: null };
+
+    constructor(key) {
+      super();
+      if (key !== internal) throw new TypeError("Illegal constructor");
+    }
 
     #setHandler(type, value) {
       const previous = this.#handlers[type];
@@ -306,10 +330,14 @@
     }
   }
 
-  const usb = new USB();
+  const usb = new USB(internal);
+  for (const type of [USB, USBDevice, USBConnectionEvent, USBInTransferResult, USBOutTransferResult]) {
+    if (!(type.name in window)) Object.defineProperty(window, type.name, { configurable: true, writable: true, value: type });
+  }
   // These events report state to this page only. The isolated bridge never
   // listens to them, and no event can authorize a device or change a port.
   window.addEventListener("fox-webusb-event-v1", ({ detail }) => {
+    if (detail?.kind === "hid") return;
     const record = detail?.device;
     if (!record || typeof record.device !== "string") return;
     if (detail.event === "disconnect") {

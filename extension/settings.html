@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN" class="settings-popup">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ATSH_Fox-WebUsb-HID 设置</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <main>
+    <header>
+      <img src="usb.svg" width="44" height="44" alt="">
+      <div><p class="kicker">扩展设置</p><h1>ATSH_Fox-WebUsb-HID</h1></div>
+    </header>
+    <label class="card row">
+      <span><strong>接收新的设备请求</strong><br><small id="request-help">关闭后，网页不能申请 USB 或 HID 设备。</small></span>
+      <input id="accept" class="switch" type="checkbox" role="switch" aria-describedby="request-help" disabled>
+    </label>
+    <label class="card row">
+      <span><strong>外观</strong><br><small>应用于设置和设备选择窗口</small></span>
+      <select id="theme" disabled>
+        <option value="system">跟随系统</option>
+        <option value="light">浅色</option>
+        <option value="dark">深色</option>
+      </select>
+    </label>
+    <section class="card" aria-labelledby="host-title">
+      <div class="row"><h2 id="host-title">原生宿主</h2><button id="probe" type="button" class="outlined">检查连接</button></div>
+      <p id="host-status" class="status" role="status">Firefox 会在网页需要时启动宿主。</p>
+    </section>
+    <p id="settings-status" class="status" role="status"></p>
+    <p class="muted">请先在安全网页上点击连接，再在扩展窗口选择设备。授权仅对发起请求的当前页面有效。</p>
+  </main>
+  <script src="settings.js" type="module"></script>
+</body>
+</html>

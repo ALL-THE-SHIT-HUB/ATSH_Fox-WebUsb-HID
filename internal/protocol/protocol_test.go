@@ -139,6 +139,31 @@ func TestReadDefersUnsupportedVersionToHost(t *testing.T) {
 }
 
 const target = `"session":"doc","device":"attachment"`
+
+func TestHIDReportFrame(t *testing.T) {
+	for _, tc := range []struct {
+		op, fields string
+		valid      bool
+	}{
+		{"hid_send_feature", `,"reportId":255,"data":"Rm94"`, true},
+		{"hid_receive_feature", `,"reportId":0`, true},
+		{"hid_send", `,"reportId":256,"data":"AA=="`, false},
+		{"hid_send", `,"reportId":0,"reportId":1,"data":"AA=="`, false},
+		{"hid_read", `,"reportId":1`, false},
+		{"hid_send", `,"reportId":0,"data":"` + strings.Repeat("AAAA", 1366) + `"`, false},
+	} {
+		t.Run(tc.op+tc.fields[:min(20, len(tc.fields))], func(t *testing.T) {
+			r, e := readParams(tc.op, "{"+target+tc.fields+"}")
+			if e != nil || (r.Error == nil) != tc.valid {
+				t.Fatalf("request error=%v, frame error=%v", r.Error, e)
+			}
+			if tc.op == "hid_send_feature" && (r.Params.ReportID != 255 || string(r.Params.Data) != "Fox") {
+				t.Fatalf("report = %d/%x", r.Params.ReportID, r.Params.Data)
+			}
+		})
+	}
+}
+
 const standardSetup = `"setup":{"requestType":"standard","recipient":"device","request":6,"value":65535,"index":0}`
 
 func TestReadParams(t *testing.T) {

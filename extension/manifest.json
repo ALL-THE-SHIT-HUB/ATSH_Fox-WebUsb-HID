@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Fox WebUSB",
-  "version": "0.1.0",
+  "name": "ATSH_Fox-WebUsb-HID",
+  "version": "0.3.0",
   "browser_specific_settings": {
     "gecko": {
       "id": "fox-webusb@all-the-shit-hub.github",
@@ -9,7 +9,13 @@
     }
   },
   "incognito": "not_allowed",
-  "permissions": ["nativeMessaging"],
+  "permissions": ["nativeMessaging", "storage"],
+  "action": {
+    "default_title": "ATSH_Fox-WebUsb-HID",
+    "default_popup": "settings.html",
+    "default_icon": "usb.svg"
+  },
+  "icons": { "48": "usb.svg" },
   "background": {
     "scripts": ["background.js"],
     "persistent": false
@@ -24,7 +30,7 @@
     },
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
-      "js": ["page-api.js"],
+      "js": ["page-api.js", "hid-api.js"],
       "world": "MAIN",
       "run_at": "document_start",
       "all_frames": false

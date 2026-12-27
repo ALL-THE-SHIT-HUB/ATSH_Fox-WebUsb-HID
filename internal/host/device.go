@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb/internal/protocol"
-	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb/internal/usb"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/protocol"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
 )
 
 type configResult struct {

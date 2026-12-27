@@ -52,11 +52,14 @@ func protected(class uint8) bool {
 	return false
 }
 
+// AllowsDeviceID applies the device blocklist independently of interface class.
+func (p Policy) AllowsDeviceID(vendor, product, release uint16) bool {
+	max, blocked := p.maximum[uint32(vendor)<<16|uint32(product)]
+	return p.maximum != nil && (!blocked || release > max)
+}
+
 func (p Policy) Allows(d Descriptor) bool {
-	if p.maximum == nil || protected(d.DeviceClass) {
-		return false
-	}
-	if max, ok := p.maximum[uint32(d.VendorID)<<16|uint32(d.ProductID)]; ok && d.BCDDevice <= max {
+	if !p.AllowsDeviceID(d.VendorID, d.ProductID, d.BCDDevice) || protected(d.DeviceClass) {
 		return false
 	}
 	var configs [256]bool

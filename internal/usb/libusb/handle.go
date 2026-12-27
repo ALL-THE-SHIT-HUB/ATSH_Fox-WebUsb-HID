@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb/internal/usb"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
 )
 
 // Each handle is called serially by the host. Its mutex also keeps the native

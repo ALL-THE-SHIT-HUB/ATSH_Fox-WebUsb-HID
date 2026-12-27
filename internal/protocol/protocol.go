@@ -11,7 +11,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb/internal/usb"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
 )
 
 const (
@@ -44,6 +44,7 @@ type Params struct {
 	InterfaceNumber    uint8
 	AlternateSetting   uint8
 	EndpointNumber     uint8
+	ReportID           uint8
 	Setup              usb.ControlSetup
 	Length             int
 	Data               []byte
@@ -155,6 +156,7 @@ const (
 	setupField
 	lengthField
 	dataField
+	reportIDField
 )
 
 const deviceFields = sessionField | deviceField
@@ -163,11 +165,15 @@ func decodeParams(op string, body []byte) (Params, *Error) {
 	var expected, limit int
 	var unsupported bool
 	switch op {
-	case "hello", "scan":
+	case "hello", "scan", "hid_scan":
 	case "end_session":
 		expected = sessionField
-	case "authorize", "revoke", "open", "close", "reset":
+	case "authorize", "revoke", "open", "close", "reset", "hid_authorize", "hid_revoke", "hid_open", "hid_close", "hid_read":
 		expected = deviceFields
+	case "hid_send", "hid_send_feature":
+		expected, limit = deviceFields|reportIDField|dataField, 4096
+	case "hid_receive_feature":
+		expected = deviceFields | reportIDField
 	case "select_configuration":
 		expected = deviceFields | configurationField
 	case "claim_interface", "release_interface":
@@ -212,6 +218,8 @@ func decodeParams(op string, body []byte) (Params, *Error) {
 			field, valid = alternateField, scalar(value, &p.AlternateSetting)
 		case "endpointNumber":
 			field, valid = endpointField, scalar(value, &p.EndpointNumber) && p.EndpointNumber >= 1 && p.EndpointNumber <= 15
+		case "reportId":
+			field, valid = reportIDField, scalar(value, &p.ReportID)
 		case "setup":
 			field, valid = setupField, decodeSetup(value, &p.Setup)
 		case "length":

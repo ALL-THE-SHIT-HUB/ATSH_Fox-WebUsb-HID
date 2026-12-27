@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
+	"time"
 
-	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb/internal/protocol"
-	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb/internal/usb"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/hid"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/protocol"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
 )
 
 const (
@@ -54,6 +57,7 @@ type completion struct {
 
 type manager struct {
 	backend                 usb.Backend
+	hidRequests             chan protocol.Request
 	policy                  usb.Policy
 	devices                 map[string]*device
 	sessions                map[string]map[string]bool
@@ -69,13 +73,49 @@ type receipt struct {
 	err error
 }
 
-func Serve(in io.Reader, out io.Writer, backend usb.Backend) error {
+func Serve(in io.Reader, out io.Writer, backend usb.Backend, hidBackend hid.Backend, hidStalled func()) error {
 	defer backend.Close()
 	policy, err := usb.DefaultPolicy()
 	if err != nil {
 		return err
 	}
 	m := manager{backend: backend, policy: policy, devices: make(map[string]*device), sessions: make(map[string]map[string]bool), replies: make(chan protocol.Response, maxPending), writerDone: make(chan struct{}), complete: make(chan completion, maxHandles), sessionEnds: make(map[uint64]string)}
+	ctxHID, cancelHID := context.WithCancel(context.Background())
+	defer cancelHID()
+	var hidDone chan struct{}
+	if hidBackend != nil {
+		m.hidRequests = make(chan protocol.Request, maxPending)
+		hidDone = make(chan struct{})
+		go func(done chan struct{}) {
+			defer close(done)
+			manager := newHIDManager(hidBackend)
+			defer func() {
+				guard := hidWatchdog(hidStalled)
+				defer guard()
+				manager.close()
+				hidBackend.Close()
+			}()
+			for {
+				select {
+				case <-ctxHID.Done():
+					return
+				case r := <-m.hidRequests:
+					if ctxHID.Err() != nil {
+						return
+					}
+					result, failure := handleHID(manager, r, hidStalled)
+					m.reply(r, result, failure)
+				}
+			}
+		}(hidDone)
+	}
+	stopHID := func() {
+		if hidDone != nil {
+			cancelHID()
+			<-hidDone
+			hidDone = nil
+		}
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	defer m.cleanup()
@@ -105,9 +145,11 @@ func Serve(in io.Reader, out io.Writer, backend usb.Backend) error {
 		}
 		written <- nil
 	}()
-	drain := func() error { close(m.replies); m.replies = nil; return <-written }
+	var drained bool
+	drain := func() error { stopHID(); close(m.replies); drained = true; return <-written }
 	defer func() {
-		if m.replies != nil {
+		stopHID()
+		if !drained {
 			close(m.replies)
 		}
 	}()
@@ -146,12 +188,25 @@ func Serve(in io.Reader, out io.Writer, backend usb.Backend) error {
 				}
 				ready = true
 				m.reply(r, struct {
-					Version int `json:"version"`
-				}{1}, nil)
+					Version int  `json:"version"`
+					HID     bool `json:"hid,omitempty"`
+				}{1, m.hidRequests != nil}, nil)
 				continue
 			}
 			if r.Op == "hello" {
 				m.reply(r, nil, state)
+				continue
+			}
+			if strings.HasPrefix(r.Op, "hid_") {
+				if m.hidRequests == nil {
+					m.reply(r, nil, usbError(usb.ErrUnsupported))
+				} else {
+					select {
+					case m.hidRequests <- r:
+					default:
+						m.reply(r, nil, limit)
+					}
+				}
 				continue
 			}
 			m.accept(r)
@@ -159,6 +214,26 @@ func Serve(in io.Reader, out io.Writer, backend usb.Backend) error {
 			m.finish(c)
 		}
 	}
+}
+
+// HID class drivers own synchronous report I/O. A hung driver must not keep a
+// dead browser connection alive, or allow callers to reuse in-flight buffers.
+func hidWatchdog(stalled func()) func() {
+	if stalled == nil {
+		return func() {}
+	}
+	timer := time.AfterFunc(4*time.Second, stalled)
+	return func() { timer.Stop() }
+}
+
+func handleHID(m *hidManager, r protocol.Request, stalled func()) (any, *protocol.Error) {
+	stop := hidWatchdog(stalled)
+	defer stop()
+	if r.Op == "end_session" {
+		m.endSession(r.Params.Session)
+		return nil, nil
+	}
+	return m.accept(r)
 }
 
 func (m *manager) cleanup() {
@@ -379,7 +454,16 @@ func (m *manager) finishSessions() {
 		if !waiting {
 			delete(m.sessionEnds, id)
 			m.pending--
-			m.reply(protocol.Request{ID: id}, nil, nil)
+			r := protocol.Request{ID: id, Op: "end_session", Params: protocol.Params{Session: s}}
+			if m.hidRequests == nil {
+				m.reply(r, nil, nil)
+			} else {
+				select {
+				case m.hidRequests <- r:
+				default:
+					m.reply(r, nil, limit)
+				}
+			}
 		}
 	}
 }

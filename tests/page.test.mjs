@@ -130,6 +130,19 @@ test("the navigator getter preserves native support and resolves a bridge loaded
   assert.equal((await complete(ports[0], list, "getDevices", [], {})).length, 0);
 });
 
+test("website feature checks recognize WebUSB and receive the exposed device and event types", async () => {
+  const fixture = windowFixture();
+  const { run, context } = fixture;
+  assert.equal(run("navigator.usb instanceof USB && typeof window.USBDevice === 'function'"), true);
+  assert.throws(() => run("new USBDevice()"), { name: "TypeError" });
+  assert.throws(() => run("new USB()"), { name: "TypeError" });
+  run("navigator.usb.onconnect = event => globalThis.connected = event");
+  context.selected = await selection(fixture);
+  assert.equal(run("selected instanceof USBDevice && connected instanceof USBConnectionEvent && connected.device === selected"), true);
+  assert.equal(run("const data = new DataView(new ArrayBuffer(2)); new USBInTransferResult('ok', data).data === data"), true);
+  assert.equal(run("new USBOutTransferResult('ok').bytesWritten"), 0);
+});
+
 test("the isolated bridge rejects invalid activation, methods, aliases, lengths, and encodings before connecting", async () => {
   const fixture = windowFixture({ page: false });
   const { run, ports } = fixture;

@@ -1,16 +1,16 @@
-# Fox WebUSB
+# ATSH_Fox-WebUsb-HID
 
-为桌面 Firefox 140+ 提供 `navigator.usb`。扩展通过用户选择授权，Go 原生宿主通过 libusb 访问设备。
+为桌面 Firefox 140+ 提供 `navigator.usb` 和 `navigator.hid`。扩展通过用户选择授权，Go 原生宿主使用 libusb 或 HIDAPI 访问设备。
 
 ## 从源码构建
 
-需要 Go 1.25+、C 工具链、`pkg-config` 和 libusb 1.0 开发文件。使用与目标平台同架构的工具链：
+需要 Go 1.25+、C 工具链、`pkg-config`、libusb 1.0 和 HIDAPI 0.14+ 开发文件。使用与目标平台同架构的工具链：
 
 | 平台 | 依赖 |
 | --- | --- |
-| Windows 11 x64 | MSYS2 UCRT64 的 GCC、pkgconf、libusb；在 UCRT64 shell 中运行 Go 构建 |
-| Ubuntu 24.04 x64 | `build-essential pkg-config libusb-1.0-0-dev python3`；使用 Mozilla 非沙盒版 Firefox |
-| macOS 14+ | Xcode Command Line Tools、同架构 `brew install libusb pkgconf`、Python 3 |
+| Windows 11 x64 | MSYS2 UCRT64 的 GCC、pkgconf、libusb、hidapi；在 UCRT64 shell 中运行 Go 构建 |
+| Ubuntu 24.04 x64 | `build-essential pkg-config libusb-1.0-0-dev libhidapi-dev python3`；使用 Mozilla 非沙盒版 Firefox |
+| macOS 14+ | Xcode Command Line Tools、同架构 `brew install libusb hidapi pkgconf`、Python 3 |
 
 ```sh
 mkdir -p dist
@@ -20,9 +20,9 @@ CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o dist/fox-webusb-host ./cmd/
 
 Windows 将 `-o` 目标改成 `dist/fox-webusb-host.exe`，安装时使用同一 UCRT64 工具链的 `libusb-1.0.dll`。保留构建所用的 Go 和 libusb 版本信息。
 
-## 测试账号安装与卸载
+## 开发验收（独立测试账号）
 
-在独立测试账号下运行对应脚本。安装只注册当前用户的宿主；USB 访问仍由操作系统和已有驱动决定。
+下列脚本仅用于开发和人工验收。它们只注册当前用户的宿主；USB 访问仍由操作系统和已有驱动决定。
 
 ```sh
 # Linux（macOS 将 linux 替换成 macos）
@@ -36,15 +36,23 @@ sh installer/linux/uninstall.sh
 ./installer/windows/uninstall.ps1
 ```
 
-在 Firefox 测试配置文件打开 `about:debugging#/runtime/this-firefox`，点 **Load Temporary Add-on**，选择 `extension/manifest.json`。关闭 Firefox 后临时扩展需重新加载。
+在 Firefox 测试配置文件打开 `about:debugging#/runtime/this-firefox`，点 **Load Temporary Add-on**，选择 `extension/manifest.json`。重启 Firefox 后临时扩展需重新加载；加载后请刷新先前打开的网页。Firefox 工具栏的 **ATSH_Fox-WebUsb-HID** 图标可切换主题、暂停新的设备申请和检查宿主连接。
+
+从网页点击连接后，在独立的设备选择窗口确认网站和设备。列表为空可刷新设备；取消或关闭窗口后，回原网页重新点击连接。支持桌面 Firefox 的顶层 HTTPS 页面及本机 HTTP 测试页；Web Serial、内嵌框架和网站自行限制浏览器品牌不属于这一兼容范围。
+
+WebHID 需要支持该功能的原生宿主。用设置里的 **检查连接** 确认宿主能力。只列出能确认属于 USB 厂商自定义用途的集合；标准键鼠输入、认证设备和混合受保护集合不对网页开放。网页可使用已授权集合的输入、输出和特性报告，关闭网页或拔出后需要重新授权。
 
 ```sh
-python3 -m http.server 8765 --bind 127.0.0.1 --directory tests/manual
+python3 -m http.server 0 --bind 127.0.0.1 --directory tests/manual
 ```
 
-打开 `http://localhost:8765/`，按页面步骤操作。夹具运行 [TinyUSB 0.18.0 `webusb_serial`](https://github.com/hathach/tinyusb/tree/0.18.0/examples/device/webusb_serial)（VID/PID `cafe:4011`）。已实测的板型是微雪 RP2350-One：使用 Pico SDK 2.1.1，以 `-DFAMILY=rp2040 -DBOARD=pico_sdk -DPICO_BOARD=waveshare_rp2350_one` 配置该示例，构建 `webusb_serial.uf2`。仅在获准的专用测试板上刷写。Windows 需要其 WinUSB 接口，Linux 需要测试账号已有此设备的访问权限。完成后退出测试 Firefox，再运行卸载命令。
+打开终端显示的 `http://127.0.0.1:<端口>/`，按页面步骤操作。由系统分配端口；测试来源隔离时，另开一个标签，把地址中的 `127.0.0.1` 换成 `localhost`，端口保持不变。夹具运行 [TinyUSB 0.18.0 `webusb_serial`](https://github.com/hathach/tinyusb/tree/0.18.0/examples/device/webusb_serial)（VID/PID `cafe:4011`）。已实测的板型是微雪 RP2350-One：使用 Pico SDK 2.1.1，以 `-DFAMILY=rp2040 -DBOARD=pico_sdk -DPICO_BOARD=waveshare_rp2350_one` 配置该示例，构建 `webusb_serial.uf2`。仅在获准的专用测试板上刷写。Windows 需要其 WinUSB 接口，Linux 需要测试账号已有此设备的访问权限。完成后退出测试 Firefox，再运行卸载命令。
 
 Windows 不支持 `reset()` 或切换到其他 USB 配置。Linux 重置前须释放已声明的接口；macOS 重置导致设备重新枚举时，旧授权失效，网页需重新选择设备。
+
+## 生产交付要求
+
+Windows 用户通过标准安装包安装和卸载原生宿主；安装包负责部署宿主、libusb 和 Firefox 原生消息注册。扩展通过 Firefox 签名的 XPI 分发。当前提供的是开发验收包，正式安装包和签名扩展尚未交付。
 
 ## 记录实机验收
 

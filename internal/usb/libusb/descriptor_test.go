@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb/internal/usb"
+	"github.com/ALL-THE-SHIT-HUB/ATSH_Fox-WebUsb-HID/internal/usb"
 )
 
 func TestRawConfigRequiresCompleteDescriptorTree(t *testing.T) {
